@@ -114,3 +114,98 @@ export function followCustomer(
   }
   return out
 }
+
+/** Un id de suscripción completo: `sub_` y 24 caracteres. */
+const COMPLETO = /^sub_[A-Za-z0-9]{24}$/
+
+/**
+ * Completa las citas de `replaces`: la metadata a veces recorta el id
+ * ("sub_1UfCmQ"). Un recorte vale si solo una suscripción conocida empieza
+ * así; un id completo vale aunque no esté en la lista. Devuelve
+ * `nueva → [sustituidas]`, sin las que no se encontraron.
+ */
+export function resolveReplacements(subs: { id: string; replaces: string[] }[]) {
+  const ids = subs.map((s) => s.id)
+  const known = new Set(ids)
+  const resolve = (ref: string) => {
+    if (known.has(ref) || COMPLETO.test(ref)) return ref
+    const hits = ids.filter((id) => id.startsWith(ref))
+    return hits.length === 1 ? hits[0] : null
+  }
+  const out = new Map<string, string[]>()
+  for (const s of subs) {
+    const old = s.replaces
+      .map(resolve)
+      .filter((id): id is string => id !== null && id !== s.id)
+    if (old.length) out.set(s.id, [...new Set(old)])
+  }
+  return out
+}
+
+/**
+ * Suscripciones sin fila cuyo dueño ya dice Stripe, en este orden:
+ *
+ * 1. La que sustituye a otra (`reemplaza`): hereda el dueño de la anterior.
+ *    La consolidación de noviembre de 2026 movió suscripciones a `cus_`
+ *    nuevos; sin esto, el cliente perdía su MRR hasta enlazarla a mano.
+ * 2. La que nombra subcuentas (`subcuenta_id`) de un solo cliente del panel.
+ *
+ * Un empate entre dos clientes no se adivina. Devuelve `subscriptionId →
+ * clientId`.
+ */
+export function inheritOwners(
+  links: Link[],
+  subscriptions: { id: string; replaces: string[]; locationIds: string[] }[],
+  locationOwners: Map<string, string>,
+) {
+  const conFila = new Set(links.map((l) => l.stripeSubscriptionId))
+  const { bySubscription } = attribution(links)
+  const replaced = resolveReplacements(subscriptions)
+  const unico = (owners: (string | undefined)[]) => {
+    const set = new Set(owners.filter((o): o is string => Boolean(o)))
+    return set.size === 1 ? [...set][0] : null
+  }
+
+  const out = new Map<string, string>()
+  for (const s of subscriptions) {
+    if (conFila.has(s.id)) continue
+    const owner =
+      unico((replaced.get(s.id) ?? []).map((id) => bySubscription.get(id))) ??
+      unico(s.locationIds.map((id) => locationOwners.get(id)))
+    if (owner) out.set(s.id, owner)
+  }
+  return out
+}
+
+/**
+ * Subcuentas sin fila que una suscripción viva ya enlazada dice pagar
+ * (`subcuenta_id`): pasan a su cliente. Solo las que existen en GHL
+ * (`known`), y nunca una que dos clientes reclaman. Una subcuenta con fila
+ * —enlazada o quitada a mano— no se vuelve a tocar. Devuelve
+ * `locationId → clientId`.
+ */
+export function adoptLocations(
+  links: Link[],
+  subscriptions: { id: string; status: SubscriptionStatus; locationIds: string[] }[],
+  locationRows: { ghlLocationId: string }[],
+  known: Set<string>,
+) {
+  const { bySubscription } = attribution(links)
+  const conFila = new Set(locationRows.map((r) => r.ghlLocationId))
+  const claims = new Map<string, Set<string>>()
+  for (const s of subscriptions) {
+    const owner = bySubscription.get(s.id)
+    if (!owner || !isLive(s.status)) continue
+    for (const loc of s.locationIds) {
+      if (conFila.has(loc) || !known.has(loc)) continue
+      const set = claims.get(loc) ?? new Set()
+      set.add(owner)
+      claims.set(loc, set)
+    }
+  }
+  const out = new Map<string, string>()
+  for (const [loc, owners] of claims) {
+    if (owners.size === 1) out.set(loc, [...owners][0])
+  }
+  return out
+}

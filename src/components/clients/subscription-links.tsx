@@ -50,7 +50,7 @@ export function SubscriptionLinks({
   const toOption = (o: SubscriptionOption) => ({
     value: o.id,
     label: o.customerName,
-    detail: `${o.label} · ${o.id}`,
+    detail: [o.label, o.locationName, o.id].filter(Boolean).join(" · "),
     badge:
       o.mrr !== null ? `${money(o.mrr, currency)}/mes` : statusLabel[o.status],
   })
@@ -67,7 +67,7 @@ export function SubscriptionLinks({
         <LinkPicker
           options={options.map(toOption)}
           onSearch={async (q) => (await searchStripeSubscriptions(q)).map(toOption)}
-          placeholder="Buscar por cliente, correo o producto"
+          placeholder="Buscar por cliente, correo, producto o subcuenta"
           empty="Ninguna suscripción coincide."
           buttonLabel="Agregar suscripción"
           disabled={pending || Boolean(optionsError)}
@@ -79,9 +79,10 @@ export function SubscriptionLinks({
 
       {links.length === 0 ? (
         <EmptyState title="Sin suscripciones">
-          Elige una del desplegable. Las de un cliente de Stripe que coincide
-          por correo, teléfono o nombre exacto se enlazan solas al sincronizar,
-          y las nuevas de ese mismo cliente lo siguen.
+          Elige una del desplegable. Al sincronizar se enlazan solas las que
+          en Stripe nombran una subcuenta de este cliente o sustituyen a una
+          suya, las de un cliente de Stripe que coincide por correo, teléfono
+          o nombre exacto, y las nuevas de ese mismo cliente.
         </EmptyState>
       ) : (
         <ul className="divide-y divide-border">
@@ -94,6 +95,7 @@ export function SubscriptionLinks({
                 <p className="truncate text-sm font-medium">{l.label}</p>
                 <p className="truncate text-xs text-muted-foreground">
                   {l.customerName} ·{" "}
+                  {l.locationName && <>{l.locationName} · </>}
                   <code className="num">{l.stripeSubscriptionId}</code>
                 </p>
               </div>

@@ -82,7 +82,7 @@ src/
     pendings/group.ts   Agrupa los pendientes por subcuenta
     ghl/client.ts       Cliente tipado de la API v2 de GoHighLevel
     ghl/lezgo-suite.ts  Cliente con el token de la subcuenta Lezgo Suite
-    stripe/             Cliente, mapeo de facturas, totales y series
+    stripe/             Cliente, cartera, mapeo de facturas, totales y series
     lezgo-ia/           Arma la vista previa con lo que GHL sí entrega
     ai/agent.ts         Definición del agente + aprobaciones
     ai/tools.ts         Herramientas de GHL del copiloto
@@ -206,12 +206,43 @@ real (`acct_1LKAgaLSMWyOIdkA`):
   `cus_`: un mismo `cus_` puede pagar las de dos clientes. El enlace vive en
   `client_stripe_subscriptions` (un cliente, varias `sub_`; una `sub_`, un
   dueño), con la foto del `cus_` que la paga. La cartera sale de
-  `listPortfolioSubscriptions()`: todas menos `incomplete_expired`. La sync
-  enlaza sola una suscripción cuyo `cus_` coincide por correo, teléfono o
-  nombre exacto, o cuyo `cus_` ya tiene todas sus demás suscripciones con un
-  solo cliente; lo demás se elige a mano en la ficha. Una factura se atribuye
-  por `parent.subscription_details.subscription`; un cobro sin suscripción
+  `listPortfolioSubscriptions()`: todas menos `incomplete_expired`, leídas
+  por `src/lib/stripe/portfolio.ts`. La sync enlaza sola, en este orden: la
+  que sustituye a otra ya enlazada (`reemplaza`, abajo); la que nombra
+  subcuentas (`subcuenta_id`) de un solo cliente; la de un `cus_` que ya
+  tiene todas sus demás suscripciones con un solo cliente; y la de un `cus_`
+  que coincide por correo, teléfono o nombre exacto. Lo demás se elige a
+  mano en la ficha. Una factura se atribuye por
+  `parent.subscription_details.subscription`; un cobro sin suscripción
   sigue la regla de abajo (`src/lib/clients/subscriptions.ts`).
+- **La cuenta se reorganizó en noviembre y diciembre de 2026** y la
+  metadata ahora dice lo que antes se adivinaba. Verificado el 10 de
+  diciembre de 2026:
+  - `subcuenta_id` (y `subcuenta_nombre`) en casi todos los `cus_` vivos, y
+    en la suscripción cuando un `cus_` paga varias subcuentas ("id1,id2",
+    separadas por coma). La de la suscripción manda sobre la del `cus_`.
+    Las subcuentas que una suscripción viva enlazada nombra pasan a su
+    cliente aunque ya tenga otras; nunca una con fila ni una que dos
+    clientes reclaman.
+  - Consolidación de `cus_` duplicados (17 y 26 de noviembre, 8 de
+    diciembre): la suscripción nueva vive en otro `cus_` y dice a cuál
+    sustituye en `reemplaza` ("sub_X (cus_Y)", a veces recortado:
+    "sub_1UfCmQ"), `migrada_de` o "Reemplaza a sub_…" en una nota. Hereda
+    al dueño de la anterior, y en "Altas y cancelaciones" no cuenta como
+    alta ni la anterior como baja. Los `cus_` viejos quedan con
+    `cliente_principal`/`duplicado_de` y el equipo los excluyó de las
+    cuentas de cobro.
+  - Catálogo: producto "Lezgo Suite a la medida" (`catalogo: a_la_medida`)
+    con un precio por cliente, y algunas "Licencia Lezgo Suite - <cliente>"
+    que siguen vivas. Las dos se leen como membresía "A la medida"
+    (`medida`). Los precios del catálogo traen `paquete` y `plan` en la
+    metadata y `lookup_key` ("Lezgo Growth Mensual").
+  - Pausas con `pause_collection` (`void`): Stripe la sigue llamando
+    `active`, el panel la muestra "En pausa" y no suma MRR. `keep_as_draft`
+    (DRT) sí emite: no cuenta como pausa.
+  - Cupones: el MRR los descuenta (porcentaje, o un fijo repartido entre
+    los meses de la factura) mientras sigan vigentes; los de una sola vez
+    no. Sin IVA, como el precio.
 - **Cuentas de cobro sin suscripción** (`client_stripe_customers`): un `cus_`
   enlazado a mano en la ficha, solo para atribuir recargas, SPEI y cobros
   sueltos que salen de un `cus_` distinto al de la suscripción. No suma MRR
@@ -297,9 +328,11 @@ la subcuenta Lezgo Suite, agrupadas por contacto (`src/lib/clients/`). La sync
 corre al apretar "Sincronizar con GHL" o sola si la última tiene más de una
 hora. Un cliente que deja de aparecer se marca `orphaned`, no se borra. Las
 subcuentas viven en `client_ghl_locations` (un cliente, varias subcuentas),
-igual que Stripe: la sync solo propone una a quien no tiene ninguna, el resto
-se agrega a mano en la ficha, y quitar un enlace lo archiva (`excluded`). Un
-`sub_` o una subcuenta que ya tiene dueño no se ofrece a otro.
+igual que Stripe: la sync enlaza las que Stripe dice que paga el cliente
+(`subcuenta_id`), y por nombre, correo o teléfono solo propone una a quien
+no tiene ninguna; el resto se agrega a mano en la ficha, y quitar un enlace
+lo archiva (`excluded`). Un `sub_` o una subcuenta que ya tiene dueño no se
+ofrece a otro.
 
 El panel escribe poco y **a Neon (y a Blob)**. Son cuatro cosas: los
 enlaces (suscripción de Stripe y subcuenta), las cuatro columnas de cuenta que se
@@ -313,7 +346,8 @@ licencia— y que **no existen como dato en ningún lado**: se deducen en cada
 lectura (`src/lib/clients/account.ts`) de sus suscripciones enlazadas que
 siguen vivas, con la etapa de GHL como respaldo. El nivel sale del
 nombre del producto de Stripe (`Lezgo Growth MXN` → Growth) ignorando los
-extras, que nombran dos niveles; la periodicidad, del `recurring` del
+extras, que nombran dos niveles; "Lezgo Suite a la medida" y
+"Licencia Lezgo Suite - …" son "A la medida"; la periodicidad, del `recurring` del
 precio; el vencimiento, del `current_period_end` **del item**, no de la
 suscripción, que ya no lo trae. El servicio técnico se afirma si lo nombra
 un producto o la etapa; el "no" solo se dice cuando hay de dónde mirar.
@@ -545,7 +579,7 @@ pnpm build        # build de producción
 pnpm start        # sirve el build
 pnpm typecheck    # tsc --noEmit
 pnpm lint         # eslint
-pnpm test         # vitest, 26 archivos: Stripe y cobranza, clientes, filtros, entregas, pendientes, Lezgo IA, ritmo de GHL, hora, reintento y sesión
+pnpm test         # vitest, 27 archivos: Stripe y cobranza, clientes, filtros, entregas, pendientes, Lezgo IA, ritmo de GHL, hora, reintento y sesión
 pnpm db:push      # aplica el esquema a Neon — interactivo, necesita TTY
 pnpm db:generate  # escribe el SQL de la migración en drizzle/
 pnpm db:seed      # carga src/data/demo.ts en Neon — VACÍA las tablas primero

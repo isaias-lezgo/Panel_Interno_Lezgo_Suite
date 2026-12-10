@@ -158,6 +158,7 @@ describe("optionsFor", () => {
       ["growth", 1],
       ["pro", 0],
       ["elite", 1],
+      ["medida", 0],
       [NONE, 1],
     ])
   })

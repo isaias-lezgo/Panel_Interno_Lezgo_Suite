@@ -17,9 +17,9 @@ import {
   type WonOpportunity,
 } from "./group"
 import { autoLink, type LinkSubject, type LinkTarget } from "./match"
-import type { LinkedBy } from "@/lib/types"
+import type { LinkedBy, PortfolioSubscription } from "@/lib/types"
 import { planUpserts } from "./plan"
-import { followCustomer } from "./subscriptions"
+import { adoptLocations, followCustomer, inheritOwners } from "./subscriptions"
 
 const UNA_HORA = 60 * 60 * 1000
 
@@ -155,8 +155,10 @@ export async function syncClientsFromGhl(): Promise<SyncResult> {
         .where(inArray(schema.clients.id, orphanIds))
     }
 
-    const subscriptionsLinked = await autoLinkStripe(upserts)
-    const locationsLinked = await autoLinkLocations(upserts)
+    // La cartera se lee una vez: la usan los dos enlaces.
+    const portfolio = stripeEnabled() ? await listPortfolioSubscriptions() : null
+    const subscriptionsLinked = await autoLinkStripe(upserts, portfolio)
+    const locationsLinked = await autoLinkLocations(upserts, portfolio)
 
     return {
       ok: true,
@@ -176,23 +178,41 @@ export async function syncClientsFromGhl(): Promise<SyncResult> {
 }
 
 /**
- * Enlaza las suscripciones que nadie tiene, en dos pasos. Primero, la que es
- * de un `cus_` cuyas suscripciones ya son todas de un solo cliente: sigue a
- * su dueño. Después, la que coincide por correo, teléfono o nombre exacto
- * del `cus_` que la paga. Una suscripción con fila —enlazada o quitada a
- * mano— no se vuelve a tocar.
+ * Enlaza las suscripciones que nadie tiene. Primero lo que Stripe ya dice
+ * en su metadata: la que sustituye a otra hereda su dueño, y la que nombra
+ * subcuentas de un solo cliente va con él. Después, la de un `cus_` cuyas
+ * suscripciones ya son todas de un solo cliente. Al final, la que coincide
+ * por correo, teléfono o nombre exacto del `cus_` que la paga. Una
+ * suscripción con fila —enlazada o quitada a mano— no se vuelve a tocar.
  */
-async function autoLinkStripe(drafts: ClientDraft[]) {
-  if (!db || !stripeEnabled()) return 0
-  const links = await db.select().from(schema.clientStripeSubscriptions)
+async function autoLinkStripe(
+  drafts: ClientDraft[],
+  subs: PortfolioSubscription[] | null,
+) {
+  if (!db || !subs) return 0
+  const [rows, locationRows] = await Promise.all([
+    db.select().from(schema.clientStripeSubscriptions),
+    db.select().from(schema.clientGhlLocations),
+  ])
+  const links = rows.map((l) => ({ ...l, linkedBy: l.linkedBy as LinkedBy }))
   const conHistoria = new Set(links.map((l) => l.stripeSubscriptionId))
-  const subs = await listPortfolioSubscriptions()
   const customerOf = new Map(subs.map((s) => [s.id, s.customerId]))
-
-  const found = followCustomer(
-    links.map((l) => ({ ...l, linkedBy: l.linkedBy as LinkedBy })),
-    subs,
+  const locationOwners = new Map(
+    locationRows
+      .filter((r) => r.linkedBy !== "excluded")
+      .map((r) => [r.ghlLocationId, r.clientId]),
   )
+
+  const found = inheritOwners(links, subs, locationOwners)
+  const heredados = [...found].map(([sub, clientId]) => ({
+    stripeSubscriptionId: sub,
+    stripeCustomerId: customerOf.get(sub)!,
+    clientId,
+    linkedBy: "auto" as const,
+  }))
+  for (const [sub, clientId] of followCustomer([...links, ...heredados], subs)) {
+    if (!found.has(sub)) found.set(sub, clientId)
+  }
 
   const subjects = drafts.map(toSubject)
   if (subjects.length) {
@@ -226,33 +246,55 @@ async function autoLinkStripe(drafts: ClientDraft[]) {
 }
 
 /**
- * Solo propone subcuenta a quien no tiene ninguna: las siguientes se eligen
- * a mano. Una subcuenta con fila —enlazada o quitada— no se vuelve a tocar.
+ * Primero, las subcuentas que Stripe dice que paga cada cliente
+ * (`subcuenta_id` de sus suscripciones vivas): esas se enlazan aunque el
+ * cliente ya tenga otras. Después, por nombre, correo o teléfono, solo a
+ * quien sigue sin ninguna: las siguientes se eligen a mano. Una subcuenta
+ * con fila —enlazada o quitada— no se vuelve a tocar.
  */
-async function autoLinkLocations(drafts: ClientDraft[]) {
+async function autoLinkLocations(
+  drafts: ClientDraft[],
+  subs: PortfolioSubscription[] | null,
+) {
   if (!db || !ghl.isConfigured) return 0
-  const rows = await db.select().from(schema.clientGhlLocations)
-  const withLocation = new Set(
-    rows.filter((r) => r.linkedBy !== "excluded").map((r) => r.clientId),
-  )
-  const usedLocations = new Set(rows.map((r) => r.ghlLocationId))
+  const [rows, subRows, locations] = await Promise.all([
+    db.select().from(schema.clientGhlLocations),
+    db.select().from(schema.clientStripeSubscriptions),
+    ghl.listAllLocations(),
+  ])
+
+  const found = subs
+    ? adoptLocations(
+        subRows.map((l) => ({ ...l, linkedBy: l.linkedBy as LinkedBy })),
+        subs,
+        rows,
+        new Set(locations.map((l) => l.id)),
+      )
+    : new Map<string, string>()
+
+  const withLocation = new Set([
+    ...rows.filter((r) => r.linkedBy !== "excluded").map((r) => r.clientId),
+    ...found.values(),
+  ])
+  const usedLocations = new Set([...rows.map((r) => r.ghlLocationId), ...found.keys()])
 
   const subjects = drafts
     .filter((d) => !withLocation.has(d.id))
     .map(toSubject)
-  if (!subjects.length) return 0
+  if (subjects.length) {
+    const targets: LinkTarget[] = locations
+      .filter((l) => !usedLocations.has(l.id))
+      .map((l) => ({
+        id: l.id,
+        name: l.name,
+        email: l.email ?? null,
+        phone: l.phone ?? null,
+      }))
+    for (const [locationId, clientId] of autoLink(subjects, targets, "one")) {
+      found.set(locationId, clientId)
+    }
+  }
 
-  const locations = await ghl.listAllLocations()
-  const targets: LinkTarget[] = locations
-    .filter((l) => !usedLocations.has(l.id))
-    .map((l) => ({
-      id: l.id,
-      name: l.name,
-      email: l.email ?? null,
-      phone: l.phone ?? null,
-    }))
-
-  const found = autoLink(subjects, targets, "one")
   const now = new Date().toISOString()
   for (const [locationId, clientId] of found) {
     await db

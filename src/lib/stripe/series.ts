@@ -1,3 +1,4 @@
+import { resolveReplacements } from "@/lib/clients/subscriptions"
 import { mexicoMonth } from "@/lib/time"
 
 /**
@@ -33,6 +34,28 @@ export type SubscriptionSpan = {
   canceledAt: string | null
   /** Importe mensualizado en centavos de la moneda base, o `null` si no convierte. */
   amountBase: number | null
+  /** Sustituye a otra suscripción: su alta no es un cliente nuevo. */
+  continues?: boolean
+}
+
+/**
+ * Una suscripción que sustituye a otra (`reemplaza` en su metadata) no es un
+ * alta, y la que sustituyó no es una baja: es el mismo cliente cambiado de
+ * `cus_` o de precio. La consolidación del 17 de noviembre de 2026 movió
+ * así media docena de clientes en un día; contadas como altas y bajas,
+ * noviembre parecía el mes de más movimiento del año.
+ */
+export function mergeReplacements(
+  spans: (SubscriptionSpan & { id: string; replaces: string[] })[],
+): SubscriptionSpan[] {
+  const replaced = resolveReplacements(spans)
+  const sustituidas = new Set([...replaced.values()].flat())
+  return spans.map((s) => ({
+    createdAt: s.createdAt,
+    canceledAt: sustituidas.has(s.id) ? null : s.canceledAt,
+    amountBase: s.amountBase,
+    continues: replaced.has(s.id),
+  }))
 }
 
 function label(key: string) {
@@ -94,7 +117,7 @@ export function monthlyMovement(
   )
 
   for (const span of spans) {
-    const alta = buckets.get(monthOf(span.createdAt))
+    const alta = span.continues ? undefined : buckets.get(monthOf(span.createdAt))
     const baja = span.canceledAt ? buckets.get(monthOf(span.canceledAt)) : undefined
     if (!alta && !baja) continue
     if (span.amountBase === null) {

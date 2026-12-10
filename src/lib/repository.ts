@@ -43,6 +43,7 @@ import {
   monthlyAmounts,
   stripeEnabled,
 } from "@/lib/stripe/client"
+import { replacedIn } from "@/lib/stripe/portfolio"
 import {
   buildCobranza,
   collectedEntries,
@@ -50,11 +51,11 @@ import {
 } from "@/lib/stripe/cobranza"
 import { mexicoMonth, mexicoMonthRange } from "@/lib/time"
 import {
+  mergeReplacements,
   monthlyCollectedEntries,
   monthlyMovement,
   type CollectedPoint,
   type MovementPoint,
-  type SubscriptionSpan,
 } from "@/lib/stripe/series"
 import { resolveAccount } from "@/lib/clients/account"
 import { attribution, isLive } from "@/lib/clients/subscriptions"
@@ -365,7 +366,7 @@ export function baseCurrency(): Currency {
  */
 const cachedPortfolio = unstable_cache(
   () => listPortfolioSubscriptions(),
-  ["stripe-portfolio-v1"],
+  ["stripe-portfolio-v2"],
   { revalidate: 3600, tags: ["stripe"] },
 )
 
@@ -414,7 +415,7 @@ async function portfolioOrNull(): Promise<{
 /**
  * Suscripciones que nadie tiene todavía. El desplegable recibe una primera
  * página —las vivas arriba— y lo demás se busca contra el servidor conforme
- * se escribe: por cliente de Stripe, correo, producto o id.
+ * se escribe: por cliente de Stripe, correo, producto, subcuenta o id.
  */
 export async function listSubscriptionOptions(query = "", limit = 25) {
   const [{ list, error }, links] = await Promise.all([
@@ -439,6 +440,7 @@ export async function listSubscriptionOptions(query = "", limit = 25) {
         plano(s.customerName).includes(q) ||
         plano(s.email ?? "").includes(q) ||
         plano(s.label).includes(q) ||
+        plano(s.locationName ?? "").includes(q) ||
         s.id.toLowerCase().includes(q) ||
         s.customerId.toLowerCase().includes(q)),
   )
@@ -455,6 +457,7 @@ export async function listSubscriptionOptions(query = "", limit = 25) {
       customerName: s.customerName,
       email: s.email,
       label: s.label,
+      locationName: s.locationName,
       status: s.status,
       mrr: mrrOf(s.amounts, base, fx).total,
     }))
@@ -660,6 +663,7 @@ export async function getClientDetail(
         customerName: s?.customerName ?? l.stripeCustomerId,
         email: s?.email ?? null,
         label: s?.label ?? "Suscripción",
+        locationName: s?.locationName ?? null,
         status: s?.status ?? null,
         mrr: s ? mrrOf(s.amounts, base, fx).total : null,
         plan: s?.plan ?? [],
@@ -943,7 +947,7 @@ const cachedSeries = unstable_cache(
             : null,
     }))
 
-    const spans: SubscriptionSpan[] = subs
+    const spans = subs
       // Una suscripción que nunca llegó a cobrarse no es un alta.
       .filter((s) => s.status !== "incomplete_expired")
       .map((s) => {
@@ -958,6 +962,8 @@ const cachedSeries = unstable_cache(
           return v === null ? acc : (acc ?? 0) + v
         }, null)
         return {
+          id: s.id,
+          replaces: replacedIn(s.metadata),
           createdAt: dayFromEpoch(s.created),
           canceledAt: s.canceled_at ? dayFromEpoch(s.canceled_at) : null,
           amountBase: amounts.length === 0 ? 0 : total,
@@ -966,10 +972,10 @@ const cachedSeries = unstable_cache(
 
     return {
       collected: monthlyCollectedEntries(entries, 12),
-      movement: monthlyMovement(spans, 12),
+      movement: monthlyMovement(mergeReplacements(spans), 12),
     }
   },
-  ["stripe-series-v2"],
+  ["stripe-series-v3"],
   { revalidate: 300, tags: ["stripe"] },
 )
 

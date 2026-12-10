@@ -42,6 +42,23 @@ describe("membershipOf", () => {
   it("ignora los extras, que nombran dos niveles", () => {
     expect(membershipOf("Usuario Adicional Lezgo Growth y Pro")).toBeNull()
   })
+
+  it("reconoce la licencia a la medida, del catálogo o por cliente", () => {
+    expect(membershipOf("Lezgo Suite a la medida")).toBe("medida")
+    expect(membershipOf("Licencia Lezgo Suite - DRT")).toBe("medida")
+    expect(membershipOf("Licencia Lezgo Suite - RUF")).toBe("medida")
+    expect(membershipOf("Servicio A la Medida - Lezgo Suite")).toBe("medida")
+  })
+
+  it("un nivel nombrado manda sobre 'a la medida'", () => {
+    expect(membershipOf("Lezgo Elite Sin Límite + Servicio de Soporte Técnico Especializado - DRT")).toBe("elite")
+    expect(membershipOf("Lezgo Suite Growth - Campaña SESEQ (12 nov - 15 dic 2026)")).toBe("growth")
+  })
+
+  it("la implementación a la medida no es una licencia", () => {
+    expect(membershipOf("Usuario Adicional Simple")).toBeNull()
+    expect(membershipOf("Línea telefónica con grabación")).toBeNull()
+  })
 })
 
 describe("supportOf", () => {

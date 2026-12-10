@@ -2,15 +2,12 @@ import "server-only"
 
 import Stripe from "stripe"
 
-import type { PlanLine } from "@/lib/clients/account"
-import { isLive } from "@/lib/clients/subscriptions"
-import type {
-  ChargeAccount,
-  Currency,
-  PortfolioSubscription,
-  SubscriptionStatus,
-} from "@/lib/types"
+import type { ChargeAccount, PortfolioSubscription } from "@/lib/types"
 import { dayFromEpoch } from "@/lib/time"
+
+import { toPortfolio } from "./portfolio"
+
+export { monthlyAmounts } from "./portfolio"
 
 /**
  * Única superficie hacia Stripe, con el mismo papel que `ghl/client.ts` tiene
@@ -73,37 +70,11 @@ export async function listRecentInvoices(months = 12) {
 export async function listAllSubscriptions() {
   try {
     return await stripe()
-      .subscriptions.list({ status: "all", limit: 100 })
+      .subscriptions.list({ status: "all", limit: 100, expand: ["data.discounts.source.coupon"] })
       .autoPagingToArray({ limit: 2000 })
   } catch (error) {
     wrap(error, "/v1/subscriptions")
   }
-}
-
-/**
- * Lo que una suscripción vale al mes, por moneda. Una anual cuenta por su
- * doceava parte; semana y día no se usan en esta cuenta.
- */
-export function monthlyAmounts(sub: Stripe.Subscription) {
-  const out: { amount: number; currency: Currency }[] = []
-  for (const item of sub.items.data) {
-    const price = item.price
-    const unit = price.unit_amount ?? 0
-    const qty = item.quantity ?? 1
-    const rec = price.recurring
-    if (!rec || unit === 0) continue
-    const c = price.currency.toLowerCase()
-    if (c !== "mxn" && c !== "usd") continue
-    const perMonth =
-      rec.interval === "month"
-        ? (unit * qty) / rec.interval_count
-        : rec.interval === "year"
-          ? (unit * qty) / (12 * rec.interval_count)
-          : 0
-    if (!perMonth) continue
-    out.push({ amount: Math.round(perMonth), currency: c })
-  }
-  return out
 }
 
 /** Los productos de la cuenta son pocos; con sus nombres se lee el plan. */
@@ -117,6 +88,13 @@ async function productNames(): Promise<Map<string, string>> {
     wrap(error, "/v1/products")
   }
 }
+
+/**
+ * Los cupones vienen expandidos para que el MRR los descuente: un id suelto
+ * no dice cuánto. Los items no se expanden —pasaría el límite de cuatro
+ * niveles de Stripe— y en esta cuenta los descuentos van en la suscripción.
+ */
+const SUB_EXPAND = ["data.customer", "data.discounts.source.coupon"]
 
 /**
  * La cartera: cada suscripción de la cuenta con quién la paga y qué cobra.
@@ -134,7 +112,7 @@ export async function listPortfolioSubscriptions(): Promise<PortfolioSubscriptio
   try {
     ;[subs, names] = await Promise.all([
       stripe()
-        .subscriptions.list({ status: "all", limit: 100, expand: ["data.customer"] })
+        .subscriptions.list({ status: "all", limit: 100, expand: SUB_EXPAND })
         .autoPagingToArray({ limit: 3000 }),
       productNames(),
     ])
@@ -143,63 +121,10 @@ export async function listPortfolioSubscriptions(): Promise<PortfolioSubscriptio
     wrap(error, "/v1/subscriptions")
   }
 
-  const out: PortfolioSubscription[] = []
-  for (const s of subs) {
-    if (s.status === "incomplete_expired") continue
-    const cus = s.customer
-    const customerId = typeof cus === "string" ? cus : cus.id
-    const customer =
-      typeof cus === "object" && !("deleted" in cus && cus.deleted)
-        ? (cus as Stripe.Customer)
-        : null
-    const email = customer?.email?.trim() || null
-
-    const lines: PlanLine[] = []
-    for (const item of s.items.data) {
-      const price = item.price
-      const rec = price.recurring
-      if (!rec) continue
-      const producto =
-        typeof price.product === "string"
-          ? names.get(price.product)
-          : "name" in price.product
-            ? price.product.name
-            : null
-      lines.push({
-        label: producto || price.nickname || s.description || "",
-        amount: (price.unit_amount ?? 0) * (item.quantity ?? 1),
-        currency: price.currency as Currency,
-        interval: rec.interval,
-        intervalCount: rec.interval_count,
-        renewsAt: item.current_period_end ? diaDe(item.current_period_end) : null,
-      })
-    }
-    const label =
-      [...new Set([...lines].sort((a, b) => b.amount - a.amount).map((l) => l.label))]
-        .filter(Boolean)
-        .join(" + ") ||
-      s.description ||
-      "Suscripción"
-
-    const status = s.status as SubscriptionStatus
-    out.push({
-      id: s.id,
-      customerId,
-      customerName: customer?.name?.trim() || email || customerId,
-      email,
-      phone: customer?.phone?.trim() || null,
-      status,
-      label,
-      // El MRR es lo que se cobra hoy: solo las activas.
-      amounts: status === "active" ? monthlyAmounts(s) : [],
-      // La cuenta del cliente sale de lo que sigue vivo, aunque esté en
-      // prueba o con un cobro fallido.
-      plan: isLive(status) ? lines : [],
-      createdAt: diaDe(s.created),
-      canceledAt: s.canceled_at ? diaDe(s.canceled_at) : null,
-    })
-  }
-  return out
+  const now = new Date()
+  return subs
+    .filter((s) => s.status !== "incomplete_expired")
+    .map((s) => toPortfolio(s, names, now))
 }
 
 /** Día en hora de México: el periodo termina a una hora, no en UTC. */

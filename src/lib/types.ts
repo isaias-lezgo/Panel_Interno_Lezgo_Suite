@@ -12,8 +12,12 @@ export type LinkedBy = "auto" | "manual" | "excluded"
 /** Cada cuánto se cobra la licencia, tal como se vende. */
 export type BillingPeriod = "1m" | "3m" | "6m" | "1y"
 
-/** Los cuatro niveles del catálogo de Lezgo Suite. */
-export type Membership = "start" | "growth" | "pro" | "elite"
+/**
+ * Los cuatro niveles del catálogo de Lezgo Suite y la licencia "a la
+ * medida", que en Stripe es su propio producto con precio por cliente.
+ */
+export const MEMBERSHIPS = ["start", "growth", "pro", "elite", "medida"] as const
+export type Membership = (typeof MEMBERSHIPS)[number]
 
 /**
  * De dónde salió el dato de una columna de cuenta. `manual` lo escribió
@@ -122,7 +126,11 @@ export type ChargeAccount = {
   lastAt: string | null
 }
 
-/** Estado de una suscripción tal cual lo nombra Stripe. */
+/**
+ * Estado de una suscripción tal cual lo nombra Stripe, salvo `paused`: el
+ * panel la usa también para una `active` con el cobro en pausa
+ * (`pause_collection`), que no cobra aunque Stripe la siga llamando activa.
+ */
 export type SubscriptionStatus =
   | "active"
   | "trialing"
@@ -144,7 +152,20 @@ export type PortfolioSubscription = {
   status: SubscriptionStatus
   /** Lo que se cobra: los productos de sus líneas, el plan primero. */
   label: string
-  /** Lo que vale al mes, por moneda. Vacío si no está activa. */
+  /**
+   * Subcuentas de GHL que paga, según la metadata `subcuenta_id` de la
+   * suscripción o, si no trae, la de su `cus_`. Vacío si ninguna lo dice.
+   */
+  locationIds: string[]
+  /** `subcuenta_nombre` de la misma metadata, para mostrarla. */
+  locationName: string | null
+  /**
+   * Suscripciones a las que sustituye, tal como las cita su metadata
+   * (`reemplaza`, `migrada_de`, "Reemplaza a sub_…" en una nota). Pueden
+   * venir recortadas: `resolveReplacements` las completa.
+   */
+  replaces: string[]
+  /** Lo que vale al mes, por moneda, con sus cupones. Vacío si no se cobra hoy. */
   amounts: { amount: number; currency: Currency }[]
   /** Sus líneas, solo si está activa: de ahí sale la cuenta del cliente. */
   plan: PlanLine[]
@@ -184,6 +205,8 @@ export type SubscriptionOption = {
   customerName: string
   email: string | null
   label: string
+  /** Subcuenta que paga, según la metadata de Stripe. */
+  locationName: string | null
   status: SubscriptionStatus
   mrr: number | null
 }
@@ -201,6 +224,8 @@ export type ClientDetail = {
     customerName: string
     email: string | null
     label: string
+    /** Subcuenta que paga, según la metadata de Stripe. */
+    locationName: string | null
     /** `null` si Stripe no la devolvió: borrada o Stripe sin conectar. */
     status: SubscriptionStatus | null
     mrr: number | null

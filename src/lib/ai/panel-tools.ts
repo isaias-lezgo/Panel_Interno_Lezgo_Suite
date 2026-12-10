@@ -30,11 +30,12 @@ import {
   listSubscriptionLinks,
   listSubscriptionOptions,
 } from "@/lib/repository"
-import type {
-  ClientRow,
-  Implementation,
-  ImplementationStage,
-  InvoiceStatus,
+import {
+  MEMBERSHIPS,
+  type ClientRow,
+  type Implementation,
+  type ImplementationStage,
+  type InvoiceStatus,
 } from "@/lib/types"
 
 /**
@@ -193,7 +194,10 @@ export const panelTools = {
         .string()
         .optional()
         .describe("GHL pipeline stage name, partial match."),
-      membership: z.enum(["start", "growth", "pro", "elite"]).optional(),
+      membership: z
+        .enum(MEMBERSHIPS)
+        .optional()
+        .describe("'medida' is the custom-priced license ('Lezgo Suite a la medida')."),
       missingLink: z
         .enum(["stripe", "subaccount", "any"])
         .optional()

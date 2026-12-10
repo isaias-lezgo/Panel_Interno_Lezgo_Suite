@@ -20,6 +20,7 @@ export const membershipLabel: Record<Membership, string> = {
   growth: "Growth",
   pro: "Pro",
   elite: "Elite",
+  medida: "A la medida",
 }
 
 export const periodLabel: Record<BillingPeriod, string> = {
@@ -57,13 +58,25 @@ const NIVELES: { tier: Membership; re: RegExp }[] = [
 ]
 
 /**
+ * La licencia con alcance y precio negociados: el producto "Lezgo Suite a
+ * la medida" del catálogo y las licencias por cliente que aún quedan
+ * ("Licencia Lezgo Suite - DRT"). "Servicio A la Medida - …" es el nombre
+ * viejo de lo mismo.
+ */
+const A_LA_MEDIDA = /\ba la medida\b|^licencia lezgo suite\b/i
+
+/**
  * El nivel que nombra una línea, o `null` si no nombra ninguno o nombra
  * varios. `\bpro\b` y no `pro` a secas: "prueba producto nuevo" no es Pro.
+ * Un nivel nombrado manda sobre "a la medida": "Licencia Lezgo Suite Pro"
+ * es Pro.
  */
 export function membershipOf(label: string): Membership | null {
   if (ADICIONAL.test(label)) return null
   const hits = NIVELES.filter((n) => n.re.test(label))
-  return hits.length === 1 ? hits[0].tier : null
+  if (hits.length === 1) return hits[0].tier
+  if (hits.length === 0 && A_LA_MEDIDA.test(label.trim())) return "medida"
+  return null
 }
 
 /** El servicio técnico se vende como producto aparte y se nombra en él. */

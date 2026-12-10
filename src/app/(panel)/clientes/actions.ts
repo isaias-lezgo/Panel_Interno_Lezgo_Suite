@@ -10,7 +10,7 @@ import {
   listChargeAccountOptions,
   listSubscriptionOptions,
 } from "@/lib/repository"
-import type { ChargeAccount, SubscriptionOption } from "@/lib/types"
+import { MEMBERSHIPS, type ChargeAccount, type SubscriptionOption } from "@/lib/types"
 
 type Result = { ok: true } | { ok: false; error: string }
 
@@ -240,7 +240,7 @@ const patch = z.object({
     .nullable()
     .optional(),
   billingPeriod: z.enum(["1m", "3m", "6m", "1y"]).nullable().optional(),
-  membership: z.enum(["start", "growth", "pro", "elite"]).nullable().optional(),
+  membership: z.enum(MEMBERSHIPS).nullable().optional(),
 })
 
 export type AccountPatch = z.infer<typeof patch>

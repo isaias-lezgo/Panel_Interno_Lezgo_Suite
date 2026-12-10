@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import {
+  mergeReplacements,
   monthlyCollectedEntries,
   monthlyMovement,
   type SubscriptionSpan,
@@ -87,5 +88,28 @@ describe("monthlyMovement", () => {
     )
     expect(out[0].new).toBe(100_00)
     expect(out[0].omitted).toBe(1)
+  })
+})
+
+describe("mergeReplacements", () => {
+  it("una consolidación no es alta ni baja", () => {
+    const spans = mergeReplacements([
+      { id: "sub_vieja", replaces: [], createdAt: "2026-03-01", canceledAt: "2026-09-17", amountBase: 3527_00 },
+      { id: "sub_nueva", replaces: ["sub_vieja"], createdAt: "2026-09-17", canceledAt: null, amountBase: 3527_00 },
+      { id: "sub_alta", replaces: [], createdAt: "2026-09-20", canceledAt: null, amountBase: 1297_00 },
+    ])
+    const sep = monthlyMovement(spans, 1, now)[0]
+    expect(sep.new).toBe(1297_00)
+    expect(sep.churn).toBe(0)
+  })
+
+  it("si la que sustituyó se cancela después, esa sí es baja", () => {
+    const spans = mergeReplacements([
+      { id: "sub_vieja", replaces: [], createdAt: "2026-03-01", canceledAt: "2026-08-17", amountBase: 3527_00 },
+      { id: "sub_nueva", replaces: ["sub_vieja"], createdAt: "2026-08-17", canceledAt: "2026-09-05", amountBase: 3527_00 },
+    ])
+    const [ago, sep] = monthlyMovement(spans, 2, now)
+    expect([ago.new, ago.churn]).toEqual([0, 0])
+    expect([sep.new, sep.churn]).toEqual([0, 3527_00])
   })
 })
