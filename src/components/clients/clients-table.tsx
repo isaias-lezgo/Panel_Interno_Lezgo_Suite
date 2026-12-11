@@ -285,28 +285,25 @@ export function ClientsTable({
 
                   {visible.has("membresia") && (
                     <TableCell className="w-32">
-                      <MembershipCell
-                        clientId={c.id}
-                        field={c.account.membership}
-                      />
+                      <MembershipCell field={c.account.membership} />
                     </TableCell>
                   )}
 
                   {visible.has("soporte") && (
                     <TableCell className="w-40">
-                      <SupportCell clientId={c.id} field={c.account.support} />
+                      <SupportCell field={c.account.support} />
                     </TableCell>
                   )}
 
                   {visible.has("periodicidad") && (
                     <TableCell className="w-32">
-                      <PeriodCell clientId={c.id} field={c.account.period} />
+                      <PeriodCell field={c.account.period} />
                     </TableCell>
                   )}
 
                   {visible.has("vencimiento") && (
                     <TableCell className="w-44">
-                      <DueCell clientId={c.id} field={c.account.licenseDueAt} />
+                      <DueCell field={c.account.licenseDueAt} />
                     </TableCell>
                   )}
 

@@ -9,6 +9,11 @@ export type LinkTarget = {
   name: string | null
   email: string | null
   phone: string | null
+  /**
+   * Otros nombres con los que el equipo lo identifica: en Stripe, la
+   * metadata `cliente`, `contacto_negocio` y `subcuenta_nombre`.
+   */
+  aliases?: string[]
 }
 
 export type LinkSubject = {
@@ -29,9 +34,31 @@ export function normalizeName(s: string) {
     .toLowerCase()
     .replace(/[.,]/g, " ")
     .replace(/\s+/g, " ")
+    .trim()
+    // "Grupo Brocksa" y "Brocksa" son la misma empresa.
+    .replace(/^grupo\s+/, "")
     .replace(SUFFIXES, " ")
     .replace(/[^a-z0-9]/g, "")
-    .trim()
+}
+
+/**
+ * Un nombre y sus partes: "Hyundai Penta - Josué Vázquez" también se llama
+ * "Hyundai Penta", y "L2M VICO BELLO (Grand Olivo)" también "Grand Olivo".
+ * Se parte en " - ", " | ", " + " y paréntesis. Solo cuentan las partes de
+ * dos palabras o más: "FERNANDO - Sahai" no hace a nadie llamarse
+ * "Fernando".
+ */
+export function nameVariants(name: string) {
+  const out = new Set<string>()
+  const whole = normalizeName(name)
+  if (whole) out.add(whole)
+  for (const part of name.split(/\s[-|+]\s|[()]/)) {
+    const p = part.trim()
+    if (p.split(/\s+/).length < 2) continue
+    const n = normalizeName(p)
+    if (n) out.add(n)
+  }
+  return out
 }
 
 export function normalizeEmail(s: string) {
@@ -55,11 +82,12 @@ export function matches(subject: LinkSubject, target: LinkTarget) {
   const tp = phoneKey(target.phone)
   if (sp && tp && sp === tp) return true
 
-  if (target.name) {
-    const tn = normalizeName(target.name)
-    if (tn && subject.names.some((n) => normalizeName(n) === tn)) return true
+  const theirs = new Set<string>()
+  for (const n of [target.name, ...(target.aliases ?? [])]) {
+    if (n) for (const v of nameVariants(n)) theirs.add(v)
   }
-  return false
+  if (!theirs.size) return false
+  return subject.names.some((n) => [...nameVariants(n)].some((v) => theirs.has(v)))
 }
 
 /**

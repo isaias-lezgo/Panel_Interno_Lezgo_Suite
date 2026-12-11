@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import {
+  lineMembership,
   membershipOf,
   periodOf,
   resolveAccount,
@@ -20,10 +21,6 @@ const linea = (extra: Partial<PlanLine> = {}): PlanLine => ({
 
 const cliente = (extra: Partial<Parameters<typeof resolveAccount>[0]> = {}) => ({
   stage: "Cliente Activo",
-  supportActive: null,
-  licenseDueAt: null,
-  billingPeriod: null,
-  membership: null,
   ...extra,
 })
 
@@ -48,6 +45,21 @@ describe("membershipOf", () => {
     expect(membershipOf("Licencia Lezgo Suite - DRT")).toBe("medida")
     expect(membershipOf("Licencia Lezgo Suite - RUF")).toBe("medida")
     expect(membershipOf("Servicio A la Medida - Lezgo Suite")).toBe("medida")
+  })
+
+  it("si el producto solo dice 'a la medida', manda el nivel del apodo del precio", () => {
+    expect(
+      lineMembership({
+        label: "Servicio A la Medida - Lezgo Suite",
+        nickname: "Tiempo Cero Growth ajustado (3,451.32 + linea IVA 640 = 4,091.32)",
+      }),
+    ).toBe("growth")
+    expect(
+      lineMembership({ label: "Lezgo Suite a la medida", nickname: "A la medida mensual - VAEO & MESH" }),
+    ).toBe("medida")
+    expect(
+      lineMembership({ label: "Lezgo Pro MXN", nickname: "Lezgo Growth Mensual" }),
+    ).toBe("pro")
   })
 
   it("un nivel nombrado manda sobre 'a la medida'", () => {
@@ -126,22 +138,6 @@ describe("resolveAccount", () => {
   it("no inventa un no para quien ya no es cliente", () => {
     expect(resolveAccount(cliente({ stage: "Servicio Terminado" }), []).support)
       .toEqual({ value: null, source: null })
-  })
-
-  it("lo escrito a mano manda sobre lo deducido", () => {
-    const a = resolveAccount(
-      cliente({
-        supportActive: true,
-        membership: "elite",
-        billingPeriod: "1y",
-        licenseDueAt: "2027-01-31",
-      }),
-      [linea()],
-    )
-    expect(a.support).toEqual({ value: true, source: "manual" })
-    expect(a.membership).toEqual({ value: "elite", source: "manual" })
-    expect(a.period).toEqual({ value: "1y", source: "manual" })
-    expect(a.licenseDueAt).toEqual({ value: "2027-01-31", source: "manual" })
   })
 
   it("el vencimiento es la renovación más próxima", () => {

@@ -147,6 +147,25 @@ export function locationsOf(
   }
 }
 
+/** Los nombres que el equipo le puso en la metadata, sin repetir. */
+export function aliasesOf(
+  subMeta: Stripe.Metadata | null | undefined,
+  customerMeta: Stripe.Metadata | null | undefined,
+) {
+  const out = new Set<string>()
+  for (const v of [
+    subMeta?.cliente,
+    customerMeta?.cliente,
+    customerMeta?.contacto_negocio,
+    subMeta?.subcuenta_nombre,
+    customerMeta?.subcuenta_nombre,
+  ]) {
+    const t = v?.trim()
+    if (t) out.add(t)
+  }
+  return [...out]
+}
+
 const SUB_ID = /sub_[A-Za-z0-9]{6,}/g
 const TRAS_REEMPLAZA = /reemplaza(?:\s+a)?\s+(sub_[A-Za-z0-9]{6,})/gi
 
@@ -199,6 +218,7 @@ export function toPortfolio(
           : null
     lines.push({
       label: producto || price.nickname || s.description || "",
+      nickname: price.nickname,
       amount: (price.unit_amount ?? 0) * (item.quantity ?? 1),
       currency: price.currency as Currency,
       interval: rec.interval,
@@ -225,6 +245,7 @@ export function toPortfolio(
     label,
     locationIds: location.ids,
     locationName: location.name,
+    aliases: aliasesOf(s.metadata, customer?.metadata),
     replaces: replacedIn(s.metadata),
     // El MRR es lo que se cobra hoy: solo las activas, y no las que tienen
     // el cobro en pausa (esas ya salen como `paused`).

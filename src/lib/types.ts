@@ -20,11 +20,11 @@ export const MEMBERSHIPS = ["start", "growth", "pro", "elite", "medida"] as cons
 export type Membership = (typeof MEMBERSHIPS)[number]
 
 /**
- * De dónde salió el dato de una columna de cuenta. `manual` lo escribió
- * alguien del equipo y manda sobre todo lo demás; `stripe` y `ghl` se
- * deducen en cada lectura y cambian solos.
+ * De dónde salió el dato de una columna de cuenta. Nadie lo escribe: se
+ * deduce en cada lectura de Stripe y, cuando Stripe no alcanza, de la etapa
+ * en GHL.
  */
-export type AccountSource = "manual" | "stripe" | "ghl"
+export type AccountSource = "stripe" | "ghl"
 
 /** Un valor deducido que sabe de dónde vino. `null` es "no se sabe". */
 export type Derived<T> = { value: T | null; source: AccountSource | null }
@@ -63,14 +63,6 @@ export type Client = {
   /** No apareció en la última sincronización. No se borra. */
   orphaned: boolean
   notes: string | null
-  /**
-   * Lo escrito a mano en la tabla de clientes. `null` deja que el dato se
-   * deduzca de Stripe o de la etapa en GHL: la sincronización no los toca.
-   */
-  supportActive: boolean | null
-  licenseDueAt: string | null
-  billingPeriod: BillingPeriod | null
-  membership: Membership | null
 }
 
 export type ClientOpportunity = {
@@ -159,6 +151,12 @@ export type PortfolioSubscription = {
   locationIds: string[]
   /** `subcuenta_nombre` de la misma metadata, para mostrarla. */
   locationName: string | null
+  /**
+   * Otros nombres con los que la metadata identifica al cliente: `cliente`
+   * de la suscripción o del `cus_`, `contacto_negocio` y `subcuenta_nombre`.
+   * El enlace por nombre también los compara.
+   */
+  aliases: string[]
   /**
    * Suscripciones a las que sustituye, tal como las cita su metadata
    * (`reemplaza`, `migrada_de`, "Reemplaza a sub_…" en una nota). Pueden

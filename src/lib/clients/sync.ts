@@ -223,6 +223,7 @@ async function autoLinkStripe(
         name: s.customerName,
         email: s.email,
         phone: s.phone,
+        aliases: s.aliases,
       }))
     for (const [sub, clientId] of autoLink(subjects, targets, "many")) {
       found.set(sub, clientId)

@@ -11,8 +11,8 @@ import type {
  * Las cuatro columnas de cuenta —membresía, periodicidad, vencimiento y
  * servicio técnico— no existen en ningún lado como dato: se deducen de lo
  * que el cliente paga en Stripe y, cuando Stripe no alcanza, de la etapa
- * del pipeline. Lo que alguien escriba a mano en la tabla manda sobre las
- * dos cosas. Puro para poder probarlo sin red.
+ * del pipeline. Nadie las escribe: para cambiarlas se cambia Stripe. Puro
+ * para poder probarlo sin red.
  */
 
 export const membershipLabel: Record<Membership, string> = {
@@ -34,6 +34,8 @@ export const periodLabel: Record<BillingPeriod, string> = {
 export type PlanLine = {
   /** Nombre del producto; el apodo del precio cuando no hay producto. */
   label: string
+  /** Apodo del precio, si tiene: a veces nombra el nivel que el producto no. */
+  nickname?: string | null
   /** Importe del precio en centavos, sin normalizar a mes. */
   amount: number
   currency: Currency
@@ -96,13 +98,27 @@ export function periodOf(interval: string, count: number): BillingPeriod | null 
 }
 
 /**
+ * El nivel de una línea: el que nombra el producto y, si el producto solo
+ * dice "a la medida" o nada, el que nombra el apodo del precio. "Servicio A
+ * la Medida - Lezgo Suite" con el precio "Tiempo Cero Growth ajustado" es
+ * Growth.
+ */
+export function lineMembership(line: Pick<PlanLine, "label" | "nickname">) {
+  const byName = membershipOf(line.label)
+  if (byName && byName !== "medida") return byName
+  const byNick = line.nickname ? membershipOf(line.nickname) : null
+  if (byNick && byNick !== "medida") return byNick
+  return byName
+}
+
+/**
  * La línea que define el plan es la de mayor importe, no la primera: una
  * suscripción trae el plan y sus extras en cualquier orden.
  */
 function principal(lines: PlanLine[]): PlanLine | null {
   let mejor: PlanLine | null = null
   for (const l of lines) {
-    if (membershipOf(l.label) === null) continue
+    if (lineMembership(l) === null) continue
     if (!mejor || l.amount > mejor.amount) mejor = l
   }
   return mejor ?? [...lines].sort((a, b) => b.amount - a.amount)[0] ?? null
@@ -111,14 +127,11 @@ function principal(lines: PlanLine[]): PlanLine | null {
 const nada = <T,>(): Derived<T> => ({ value: null, source: null })
 
 /**
- * Resuelve las cuatro lecturas. `client` trae lo editado a mano; `lines`,
- * las suscripciones activas de todos sus `cus_` enlazados.
+ * Resuelve las cuatro lecturas de las líneas vivas de sus suscripciones
+ * enlazadas y, para el servicio técnico, de la etapa del cliente.
  */
 export function resolveAccount(
-  client: Pick<
-    Client,
-    "stage" | "supportActive" | "licenseDueAt" | "billingPeriod" | "membership"
-  >,
+  client: Pick<Client, "stage">,
   lines: PlanLine[],
 ): ClientAccount {
   const jefe = principal(lines)
@@ -129,9 +142,7 @@ export function resolveAccount(
   // se afirma cuando hay de dónde mirar: suscripciones activas o una etapa
   // de cliente vivo.
   let support: Derived<boolean> = nada()
-  if (client.supportActive !== null) {
-    support = { value: client.supportActive, source: "manual" }
-  } else if (lines.some((l) => supportOf(l.label))) {
+  if (lines.some((l) => supportOf(l.label))) {
     support = { value: true, source: "stripe" }
   } else if (supportOf(client.stage)) {
     support = { value: true, source: "ghl" }
@@ -141,15 +152,13 @@ export function resolveAccount(
     support = { value: false, source: "ghl" }
   }
 
-  const membership: Derived<Membership> = client.membership
-    ? { value: client.membership, source: "manual" }
-    : jefe && membershipOf(jefe.label)
-      ? { value: membershipOf(jefe.label), source: "stripe" }
+  const membership: Derived<Membership> =
+    jefe && lineMembership(jefe)
+      ? { value: lineMembership(jefe), source: "stripe" }
       : nada()
 
-  const period: Derived<BillingPeriod> = client.billingPeriod
-    ? { value: client.billingPeriod, source: "manual" }
-    : jefe && periodOf(jefe.interval, jefe.intervalCount)
+  const period: Derived<BillingPeriod> =
+    jefe && periodOf(jefe.interval, jefe.intervalCount)
       ? { value: periodOf(jefe.interval, jefe.intervalCount), source: "stripe" }
       : nada()
 
@@ -159,9 +168,7 @@ export function resolveAccount(
     .map((l) => l.renewsAt)
     .filter((d): d is string => Boolean(d))
     .sort()
-  const licenseDueAt: Derived<string> = client.licenseDueAt
-    ? { value: client.licenseDueAt, source: "manual" }
-    : renovaciones.length
+  const licenseDueAt: Derived<string> = renovaciones.length
       ? { value: renovaciones[0], source: "stripe" }
       : nada()
 

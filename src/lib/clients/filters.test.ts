@@ -29,10 +29,6 @@ const fila = (extra: Partial<ClientRow> = {}): ClientRow => ({
   syncedAt: "2026-09-23T00:00:00Z",
   orphaned: false,
   notes: null,
-  supportActive: null,
-  licenseDueAt: null,
-  billingPeriod: null,
-  membership: null,
   locationNames: [],
   subscriptionCount: 0,
   mrr: null,
@@ -77,7 +73,7 @@ const elite = fila({
   locationNames: ["VAEO"],
   account: {
     ...fila().account,
-    membership: { value: "elite", source: "manual" },
+    membership: { value: "elite", source: "stripe" },
     support: { value: true, source: "ghl" },
   },
 })

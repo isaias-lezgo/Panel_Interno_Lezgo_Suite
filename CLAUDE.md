@@ -211,8 +211,13 @@ real (`acct_1LKAgaLSMWyOIdkA`):
   que sustituye a otra ya enlazada (`reemplaza`, abajo); la que nombra
   subcuentas (`subcuenta_id`) de un solo cliente; la de un `cus_` que ya
   tiene todas sus demás suscripciones con un solo cliente; y la de un `cus_`
-  que coincide por correo, teléfono o nombre exacto. Lo demás se elige a
-  mano en la ficha. Una factura se atribuye por
+  que coincide por correo, teléfono o nombre exacto. El nombre se compara
+  también con la metadata (`cliente`, `contacto_negocio`,
+  `subcuenta_nombre`) y por partes de dos palabras o más
+  (`nameVariants`, `src/lib/clients/match.ts`): "Hyundai Penta - Josué
+  Vázquez" es también "Hyundai Penta", "L2M VICO BELLO (Grand Olivo)"
+  también "Grand Olivo", y "Grupo Brocksa" es "Brocksa". Un nombre de pila
+  suelto no enlaza. Lo demás se elige a mano en la ficha. Una factura se atribuye por
   `parent.subscription_details.subscription`; un cobro sin suscripción
   sigue la regla de abajo (`src/lib/clients/subscriptions.ts`).
 - **La cuenta se reorganizó en noviembre y diciembre de 2026** y la
@@ -329,32 +334,35 @@ corre al apretar "Sincronizar con GHL" o sola si la última tiene más de una
 hora. Un cliente que deja de aparecer se marca `orphaned`, no se borra. Las
 subcuentas viven en `client_ghl_locations` (un cliente, varias subcuentas),
 igual que Stripe: la sync enlaza las que Stripe dice que paga el cliente
-(`subcuenta_id`), y por nombre, correo o teléfono solo propone una a quien
-no tiene ninguna; el resto se agrega a mano en la ficha, y quitar un enlace
+(`subcuenta_id`), y por nombre (con las mismas partes), correo o teléfono
+solo propone una a quien no tiene ninguna; el resto se agrega a mano en la ficha, y quitar un enlace
 lo archiva (`excluded`). Un `sub_` o una subcuenta que ya tiene dueño no se
 ofrece a otro.
 
-El panel escribe poco y **a Neon (y a Blob)**. Son cuatro cosas: los
-enlaces (suscripción de Stripe y subcuenta), las cuatro columnas de cuenta que se
-editan en la tabla, las implementaciones con su checklist y sus notas, y los
-pendientes. Las escrituras a GHL son los WhatsApp de Lezgo IA y, solo con
+El panel escribe poco y **a Neon (y a Blob)**. Son tres cosas: los
+enlaces (suscripción de Stripe y subcuenta), las implementaciones con su
+checklist y sus notas, y los pendientes. Las escrituras a GHL son los WhatsApp de Lezgo IA y, solo con
 `LEZGO_IA_WRITE_ACTIONS=1`, las tareas y los perdidos que pide un asesor.
 
-**Cuenta del cliente.** La tabla lleva cuatro columnas que se editan en la
-propia celda —membresía, servicio técnico, periodicidad y vencimiento de
-licencia— y que **no existen como dato en ningún lado**: se deducen en cada
+**Cuenta del cliente.** La tabla lleva cuatro columnas —membresía,
+servicio técnico, periodicidad y vencimiento de licencia— de **solo
+lectura** que **no existen como dato en ningún lado**: se deducen en cada
 lectura (`src/lib/clients/account.ts`) de sus suscripciones enlazadas que
-siguen vivas, con la etapa de GHL como respaldo. El nivel sale del
+siguen vivas, con la etapa de GHL como respaldo. Para cambiar una se
+cambia Stripe. Hasta el 10 de diciembre de 2026 se podían escribir a mano;
+nadie lo había hecho y se quitó: lo ideal es que todo sea automático. Las
+columnas `membership`, `billing_period`, `license_due_at` y
+`support_active` salieron del esquema pero siguen en Neon (todas en
+`null`); el siguiente `pnpm db:push` ofrecerá borrarlas. El nivel sale del
 nombre del producto de Stripe (`Lezgo Growth MXN` → Growth) ignorando los
 extras, que nombran dos niveles; "Lezgo Suite a la medida" y
-"Licencia Lezgo Suite - …" son "A la medida"; la periodicidad, del `recurring` del
-precio; el vencimiento, del `current_period_end` **del item**, no de la
-suscripción, que ya no lo trae. El servicio técnico se afirma si lo nombra
-un producto o la etapa; el "no" solo se dice cuando hay de dónde mirar.
-Lo que alguien escribe en la celda se guarda en `clients` (`membership`,
-`billing_period`, `license_due_at`, `support_active`), manda sobre lo
-deducido y la sync no lo toca; vacío vuelve a "automático". En gris lo
-deducido, en negro lo escrito. Las columnas visibles se eligen desde
+"Licencia Lezgo Suite - …" son "A la medida", salvo que el apodo del
+precio nombre un nivel ("Tiempo Cero Growth ajustado" → Growth); la
+periodicidad, del `recurring` del precio; el vencimiento, del
+`current_period_end` **del item**, no de la suscripción, que ya no lo
+trae. El servicio técnico se afirma si lo nombra un producto o la etapa;
+el "no" solo se dice cuando hay de dónde mirar. Al pasar el puntero, cada
+celda dice de dónde salió. Las columnas visibles se eligen desde
 "Columnas" y se guardan en el navegador (`src/components/clients/columns.tsx`):
 son diez y no caben juntas en un portátil.
 Cada encabezado lleva su filtro (`src/lib/clients/filters.ts`): valores a

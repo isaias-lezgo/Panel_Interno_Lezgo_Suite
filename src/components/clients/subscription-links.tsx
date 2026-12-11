@@ -82,7 +82,8 @@ export function SubscriptionLinks({
           Elige una del desplegable. Al sincronizar se enlazan solas las que
           en Stripe nombran una subcuenta de este cliente o sustituyen a una
           suya, las de un cliente de Stripe que coincide por correo, teléfono
-          o nombre exacto, y las nuevas de ese mismo cliente.
+          o nombre —también el de su metadata—, y las nuevas de ese mismo
+          cliente.
         </EmptyState>
       ) : (
         <ul className="divide-y divide-border">

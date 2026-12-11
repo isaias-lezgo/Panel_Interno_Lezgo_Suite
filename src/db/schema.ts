@@ -31,15 +31,6 @@ export const clients = pgTable("clients", {
   syncedAt: timestamp("synced_at", { withTimezone: true, mode: "string" }).notNull(),
   orphaned: boolean("orphaned").notNull().default(false),
   notes: text("notes"),
-  /**
-   * Las cuatro columnas de cuenta que se editan en la tabla. Todas aceptan
-   * `null` a propósito: vacío significa "usa lo que diga Stripe o la etapa
-   * de GHL", y la sincronización nunca las escribe.
-   */
-  supportActive: boolean("support_active"),
-  licenseDueAt: date("license_due_at", { mode: "string" }),
-  billingPeriod: text("billing_period"),
-  membership: text("membership"),
 })
 
 export const clientOpportunities = pgTable("client_opportunities", {

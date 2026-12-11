@@ -2,7 +2,6 @@
 
 import { refresh } from "next/cache"
 import { eq } from "drizzle-orm"
-import { z } from "zod"
 
 import { db, schema } from "@/db"
 import { syncClientsFromGhl, type SyncResult } from "@/lib/clients/sync"
@@ -10,7 +9,7 @@ import {
   listChargeAccountOptions,
   listSubscriptionOptions,
 } from "@/lib/repository"
-import { MEMBERSHIPS, type ChargeAccount, type SubscriptionOption } from "@/lib/types"
+import type { ChargeAccount, SubscriptionOption } from "@/lib/types"
 
 type Result = { ok: true } | { ok: false; error: string }
 
@@ -227,42 +226,3 @@ export async function unlinkGhlLocation(locationId: string): Promise<Result> {
   return { ok: true }
 }
 
-/**
- * Las cuatro columnas de cuenta de la tabla de clientes. `null` borra lo
- * escrito y devuelve la celda a lo que digan Stripe o la etapa de GHL; por
- * eso cada campo es opcional y `null` es un valor, no un "no lo mandes".
- */
-const patch = z.object({
-  supportActive: z.boolean().nullable().optional(),
-  licenseDueAt: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, "Fecha inválida")
-    .nullable()
-    .optional(),
-  billingPeriod: z.enum(["1m", "3m", "6m", "1y"]).nullable().optional(),
-  membership: z.enum(MEMBERSHIPS).nullable().optional(),
-})
-
-export type AccountPatch = z.infer<typeof patch>
-
-/** Escribe solo a Neon: ni Stripe ni GoHighLevel se enteran de esto. */
-export async function updateClientAccount(
-  clientId: string,
-  input: AccountPatch,
-): Promise<Result> {
-  if (!db) return { ok: false, error: NO_DB }
-  const parsed = patch.safeParse(input)
-  if (!parsed.success) {
-    return { ok: false, error: parsed.error.issues[0]?.message ?? "Dato inválido." }
-  }
-  if (Object.keys(parsed.data).length === 0) return { ok: true }
-
-  const [row] = await db
-    .update(schema.clients)
-    .set(parsed.data)
-    .where(eq(schema.clients.id, clientId))
-    .returning({ id: schema.clients.id })
-  if (!row) return { ok: false, error: "Ese cliente ya no existe." }
-  refresh()
-  return { ok: true }
-}

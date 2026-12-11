@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import {
   autoLink,
   matches,
+  nameVariants,
   normalizeEmail,
   normalizeName,
   phoneKey,
@@ -140,5 +141,51 @@ describe("autoLink", () => {
       "one",
     )
     expect(links.get("loc_hg")).toBe("hg")
+  })
+})
+
+describe("nameVariants", () => {
+  it("parte en guiones, barras, signos de más y paréntesis", () => {
+    expect([...nameVariants("Hyundai Penta - Josué Vázquez")]).toEqual([
+      "hyundaipentajosuevazquez",
+      "hyundaipenta",
+      "josuevazquez",
+    ])
+    expect(nameVariants("L2M VICO BELLO (Grand Olivo)").has("grandolivo")).toBe(true)
+    expect(nameVariants("Sahai Base de datos + Sahai SMA").has("sahaisma")).toBe(true)
+  })
+
+  it("una parte de una sola palabra no cuenta", () => {
+    expect([...nameVariants("FERNANDO - Sahai")]).toEqual(["fernandosahai"])
+  })
+
+  it("'Grupo' al inicio no distingue", () => {
+    expect(normalizeName("Grupo Brocksa")).toBe(normalizeName("Brocksa"))
+  })
+})
+
+describe("matches con la metadata de Stripe", () => {
+  it("enlaza por el nombre de la oportunidad contra `cliente` o `contacto_negocio`", () => {
+    const elias = subject({ id: "cl_elias", names: ["Elías Rosales", "Grand Olivo"] })
+    const grandOlivo = target({
+      id: "sub_go",
+      name: "L2M VICO BELLO (Grand Olivo)",
+      aliases: ["Grand Olivo", "Elías Rosales", "Grand Olivo Zibata"],
+    })
+    expect(matches(elias, grandOlivo)).toBe(true)
+
+    const josue = subject({ id: "cl_josue", names: ["Josué Miguel Vázquez Cama", "Hyundai Penta - Josué Vázquez"] })
+    const hyundai = target({ id: "sub_h", name: "Hyundai Penta (Daniela Pesina)", aliases: ["Hyundai Penta", "Hyundai"] })
+    expect(matches(josue, hyundai)).toBe(true)
+  })
+
+  it("enlaza 'Brocksa' con la subcuenta 'Grupo Brocksa'", () => {
+    const brocksa = subject({ id: "cl_b", names: ["Brocksa", "Beatriz Rotta", "Beatriz Rotta - Brocksa (Perú)"] })
+    expect(matches(brocksa, target({ id: "sub_b", name: "JORGE FLORES C", aliases: ["Grupo Brocksa"] }))).toBe(true)
+  })
+
+  it("un nombre de pila suelto no enlaza", () => {
+    const fernando = subject({ id: "cl_f", names: ["FERNANDO LOPEZ PORTILLO", "FERNANDO - Sahai"] })
+    expect(matches(fernando, target({ id: "sub_x", name: "Fernando" }))).toBe(false)
   })
 })
