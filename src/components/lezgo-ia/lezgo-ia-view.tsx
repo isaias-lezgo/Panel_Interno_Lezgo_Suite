@@ -7,6 +7,7 @@ import { ActionsTab } from "@/components/lezgo-ia/actions-tab"
 import { ConfigTab } from "@/components/lezgo-ia/config-tab"
 import { MessagesTab } from "@/components/lezgo-ia/messages-tab"
 import { OverviewTab } from "@/components/lezgo-ia/overview-tab"
+import { RosterTab } from "@/components/lezgo-ia/roster-tab"
 import type { LezgoIaTab } from "@/components/lezgo-ia/tabs"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import type { LezgoIaData } from "@/data/lezgo-ia"
@@ -42,7 +43,7 @@ function useLiveRefresh(enabled: boolean) {
 }
 
 /**
- * Las dos pestañas de Lezgo IA. El tab activo se refleja en `?tab=` para que
+ * Las pestañas de Lezgo IA. El tab activo se refleja en `?tab=` para que
  * un enlace a "Mensajes" abra directo ahí, sin pasar por el router: la vista
  * es puro cliente y no necesita re-renderizar el servidor.
  */
@@ -115,6 +116,9 @@ export function LezgoIaView({
           <TabsTrigger value="configuracion" className="flex-none px-2">
             Configuración
           </TabsTrigger>
+          <TabsTrigger value="padron" className="flex-none px-2">
+            Padrón
+          </TabsTrigger>
           <TabsTrigger value="mensajes" className="flex-none px-2">
             Mensajes
           </TabsTrigger>
@@ -128,6 +132,9 @@ export function LezgoIaView({
         </TabsContent>
         <TabsContent value="configuracion" className="pt-3">
           <ConfigTab data={data} initialAccount={initialAccount} />
+        </TabsContent>
+        <TabsContent value="padron" className="pt-3">
+          <RosterTab data={data} />
         </TabsContent>
         <TabsContent value="mensajes" className="pt-3">
           <MessagesTab data={data} />

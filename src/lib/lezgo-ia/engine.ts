@@ -1,4 +1,4 @@
-import type { Advisor, Pipeline, Voice } from "@/data/lezgo-ia"
+import { iaRoleOf, type Advisor, type Pipeline, type Voice } from "@/data/lezgo-ia"
 
 import {
   idleMs,
@@ -457,7 +457,7 @@ export type Recipient = {
   id: string
   name: string
   role: "asesor" | "admin" | "gerente"
-  /** Para "manager": los admins de la subcuenta. */
+  /** Para "manager": los gerentes de la subcuenta. */
   members: string[]
 }
 
@@ -482,7 +482,8 @@ export type DeliveryPlan = {
 
 /**
  * Pasa cada aviso por `shouldNotify` y junta los que salen por destinatario.
- * "manager" son los admins de la subcuenta; sin admins, no hay a quién.
+ * "manager" son los gerentes de la subcuenta (`iaRoleOf`: el rol elegido en
+ * el panel o, sin él, los admins de GHL); sin gerentes, no hay a quién.
  *
  * Una corrida avisa de `maxOpportunities` oportunidades a lo sumo, lo más
  * urgente primero. Las demás no se mandan ni se anotan: como no quedan
@@ -499,7 +500,7 @@ export function planDeliveries(input: {
   const max = input.maxOpportunities ?? MAX_FLAGGED
   const { account, advisors, at, sentKeys } = input
   const byId = new Map(advisors.map((a) => [a.id, a]))
-  const admins = advisors.filter((a) => a.role === "admin")
+  const admins = advisors.filter((a) => iaRoleOf(a) === "manager")
   const plan: DeliveryPlan = { deliveries: [], deferred: [], skipped: [], alreadySent: 0, held: 0 }
   const grouped = new Map<string, Delivery>()
   const flagged = new Set<string>()
@@ -570,7 +571,7 @@ function recipientFor(
   return {
     id,
     name: advisor?.name ?? id,
-    role: advisor?.role === "admin" ? "admin" : "asesor",
+    role: advisor && iaRoleOf(advisor) === "manager" ? "admin" : "asesor",
     members: [],
   }
 }

@@ -3,7 +3,7 @@ import "server-only"
 import { tool } from "ai"
 import { z } from "zod"
 
-import { settingGroups, type SettingValues } from "@/data/lezgo-ia"
+import { iaRoleOf, settingGroups, type SettingValues } from "@/data/lezgo-ia"
 import { daysUntil, dueStatus } from "@/lib/implementations/due"
 import { groupPendings } from "@/lib/pendings/group"
 import {
@@ -631,7 +631,9 @@ export const panelTools = {
           id: a.id,
           name: a.name,
           email: a.email ?? null,
-          role: a.role,
+          ghlRole: a.role,
+          // Gerente o asesor ante Lezgo IA: el elegido en el panel o, sin él, el de GHL.
+          iaRole: iaRoleOf(a),
           alerts: a.alerts,
           openLeads: a.activeLeads,
           away: a.away ?? null,

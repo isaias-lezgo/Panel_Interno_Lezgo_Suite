@@ -36,6 +36,7 @@ import {
   iaStatusLabel,
   overriddenKeys,
   type Advisor,
+  type IaRole,
   type LezgoIaData,
   type SettingValue,
   type StageRule,
@@ -155,6 +156,9 @@ export function ConfigTab({
 
   const setAdvisorAlerts = (advisorId: string, alerts: boolean) =>
     patchAdvisor(advisorId, (adv) => ({ ...adv, alerts }))
+
+  const setAdvisorRole = (advisorId: string, iaRole: IaRole | null) =>
+    patchAdvisor(advisorId, (adv) => ({ ...adv, iaRole }))
 
   const setAway = (away: Advisor["away"]) =>
     advisor && patchAdvisor(advisor.id, (adv) => ({ ...adv, away }))
@@ -313,7 +317,7 @@ export function ConfigTab({
 
         <Instrument
           label="Asesores"
-          hint="Quién recibe avisos y quién tiene ajustes propios"
+          hint="Quién es gerente, quién recibe avisos y quién tiene ajustes propios"
         >
           <AdvisorsTable
             advisors={selected.advisors}
@@ -322,6 +326,7 @@ export function ConfigTab({
             now={data.now}
             onSelect={(id) => selectScope(id === scope ? "team" : id)}
             onAlertsChange={setAdvisorAlerts}
+            onRoleChange={setAdvisorRole}
           />
         </Instrument>
 

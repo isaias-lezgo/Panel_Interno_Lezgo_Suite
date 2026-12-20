@@ -290,6 +290,8 @@ export const lezgoIaAdvisors = pgTable(
   {
     ghlLocationId: text("ghl_location_id").notNull(),
     ghlUserId: text("ghl_user_id").notNull(),
+    /** "manager" o "advisor"; `null` = lo decide el rol de GHL (admin → gerente). */
+    role: text("role"),
     alerts: boolean("alerts").notNull().default(false),
     settings: jsonb("settings").notNull().default({}),
     awayFrom: date("away_from", { mode: "string" }),

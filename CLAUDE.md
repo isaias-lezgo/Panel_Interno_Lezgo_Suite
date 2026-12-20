@@ -383,6 +383,26 @@ motor de la IA la lee con `getLezgoIaConfig()` y decide con
 `shouldNotify()` de `src/lib/lezgo-ia/config.ts`: código determinista, sin
 gastar tokens en releer reglas. Sin GHL o Neon, la vista usa `src/data/lezgo-ia.ts`.
 
+**Rol y padrón de Lezgo IA.** Gerente o asesor es un rol **por persona y
+por subcuenta**, y no es el de GHL: un admin puede ser el dueño que no
+quiere mensajes. Se elige en la tabla de asesores de la configuración y se
+guarda en `lezgo_ia_advisors.role` (`manager`, `advisor` o `null`); en
+`null` decide GHL —admin → gerente—, que es como se comportaba antes.
+Todo el código pregunta con `iaRoleOf()` de `src/data/lezgo-ia.ts`, nunca
+con `role === "admin"`: de ahí salen el destinatario "manager" del motor y
+el alcance del asistente. La pestaña **Padrón** (`src/lib/lezgo-ia/roster.ts`)
+junta a los usuarios de todas las subcuentas en una fila por persona —el id
+de usuario de GHL es el mismo en cada subcuenta donde está— con su rol en
+cada una y su WhatsApp (`whatsappNumber`: diez dígitos son México, se quita
+el `1` viejo de los celulares). Es de solo lectura y no guarda nada: el
+teléfono es el del usuario en GHL, que se captura en el onboarding, y
+declara a quien no se le puede escribir (sin teléfono, inválido o repetido
+entre dos usuarios). El plan, decidido el 20 de diciembre de 2026: una
+subcuenta propia "Lezgo IA" con su número por QR como único canal, un
+contacto por persona ahí, y el padrón en el panel. Falta crear esa
+subcuenta y mandar desde ella; hoy el envío sigue saliendo de Lezgo Suite
+al contacto de pruebas.
+
 **Motor de Lezgo IA** (`src/lib/lezgo-ia/engine.ts` + `run.ts`). Por ahora
 lo dispara a mano "Correr motor ahora" en la configuración de una subcuenta;
 el botón no decide nada, solo corre el motor. Lee las oportunidades abiertas
@@ -390,8 +410,8 @@ del periodo vigilado, la conversación de cada contacto y las citas por venir
 con la app OAuth, detecta avisos (lead nuevo sin primer contacto, lead
 caliente, visita por venir, lead que dejó de contestar, propuesta de
 perdido, etapa sin movimiento según su regla, resumen al gerente), los pasa
-por `shouldNotify` y junta un mensaje por destinatario. "Gerente" son los
-admins de la subcuenta. Cada aviso que sale queda en
+por `shouldNotify` y junta un mensaje por destinatario. "Gerente" es quien
+tenga ese rol ante Lezgo IA en la subcuenta (`iaRoleOf`, abajo). Cada aviso que sale queda en
 `lezgo_ia_notifications` con una `key` estable, y lo que ya tiene un
 renglón `sent` no se repite (el interruptor "Repetir avisos ya enviados" lo
 salta para probar). Lo diferido por horario no se anota: se vuelve a
@@ -488,12 +508,13 @@ con el número de pruebas: el motor avisa, el webhook de la app OAuth recibe
 la respuesta y el asistente contesta consultando el CRM. Publicado con las
 acciones prendidas solo en la subcuenta propia
 (`LEZGO_IA_WRITE_ACTIONS=interna`). Falta, y depende de decisiones del equipo:
-- **Un número de WhatsApp propio para Lezgo IA** antes de escribirle a un
+- **La subcuenta "Lezgo IA" con su número por QR** antes de escribirle a un
   asesor real. Hoy sale del 442 931 5445, el del equipo: el admin de una
   subcuenta suele ser también el contacto del cliente en Lezgo Suite, y el
   asistente contestaría cualquier cosa que ese cliente escriba ahí.
-- Con ese número: ligar el teléfono de cada asesor a su usuario y abrir la
-  entrega por subcuenta.
+- Con esa subcuenta: crear el contacto de cada persona del padrón, mandar
+  desde ahí (a cada gerente, no a "Gerente" como grupo), reconocer a quien
+  escribe por su teléfono y abrir la entrega por subcuenta.
 - Repartir el motor en paralelo antes de activar muchas subcuentas: hoy
   corren una tras otra y solo está activa la propia. Antes hace falta un
   candado por subcuenta (dos corridas encimadas repiten avisos), una cola
@@ -587,7 +608,7 @@ pnpm build        # build de producción
 pnpm start        # sirve el build
 pnpm typecheck    # tsc --noEmit
 pnpm lint         # eslint
-pnpm test         # vitest, 27 archivos: Stripe y cobranza, clientes, filtros, entregas, pendientes, Lezgo IA, ritmo de GHL, hora, reintento y sesión
+pnpm test         # vitest, 28 archivos: Stripe y cobranza, clientes, filtros, entregas, pendientes, Lezgo IA, ritmo de GHL, hora, reintento y sesión
 pnpm db:push      # aplica el esquema a Neon — interactivo, necesita TTY
 pnpm db:generate  # escribe el SQL de la migración en drizzle/
 pnpm db:seed      # carga src/data/demo.ts en Neon — VACÍA las tablas primero

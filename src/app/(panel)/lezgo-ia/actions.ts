@@ -14,8 +14,8 @@ type Done = { ok: true } | { ok: false; error: string }
  * Guarda la configuración de una subcuenta de un jalón: la subcuenta y sus
  * asesores en una sola transacción. Solo escribe a Neon, nunca a GHL.
  *
- * De los asesores se guarda solo a quien se sale de lo por defecto (avisos
- * prendidos, ajustes propios o fuera de oficina); los demás heredan y no
+ * De los asesores se guarda solo a quien se sale de lo por defecto (rol
+ * elegido, avisos prendidos, ajustes propios o fuera de oficina); los demás heredan y no
  * ocupan fila.
  */
 export async function saveLezgoIaAccount(raw: SaveAccountInput): Promise<Done> {
@@ -43,7 +43,7 @@ export async function saveLezgoIaAccount(raw: SaveAccountInput): Promise<Done> {
 
   const now = new Date().toISOString()
   const custom = input.advisors.filter(
-    (a) => a.alerts || Object.keys(a.settings).length > 0 || a.away,
+    (a) => a.role || a.alerts || Object.keys(a.settings).length > 0 || a.away,
   )
 
   const account = {
@@ -69,6 +69,7 @@ export async function saveLezgoIaAccount(raw: SaveAccountInput): Promise<Done> {
               custom.map((a) => ({
                 ghlLocationId: input.locationId,
                 ghlUserId: a.userId,
+                role: a.role,
                 alerts: a.alerts,
                 settings: a.settings,
                 awayFrom: a.away?.from ?? null,

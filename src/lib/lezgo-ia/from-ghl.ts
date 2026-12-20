@@ -84,6 +84,7 @@ function toAdvisor(user: GhlUser): Advisor {
     id: user.id,
     name,
     email: user.email ?? null,
+    phone: user.phone?.trim() || null,
     role: user.roles?.role === "admin" ? "admin" : "user",
     activeLeads: null,
     responseMinutes: null,

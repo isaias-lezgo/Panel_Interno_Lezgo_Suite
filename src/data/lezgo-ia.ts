@@ -13,10 +13,31 @@ export const DEMO_NOW = "2026-09-17T11:40-06:00"
 
 export type AdvisorRole = "admin" | "user"
 
+/**
+ * El papel de alguien ante Lezgo IA en una subcuenta. No es su rol en GHL:
+ * un admin puede ser el dueño que no quiere mensajes, y un usuario puede
+ * ser quien de verdad lleva al equipo.
+ */
+export type IaRole = "manager" | "advisor"
+
+export const iaRoleLabel: Record<IaRole, string> = {
+  manager: "Gerente",
+  advisor: "Asesor",
+}
+
+/** Sin rol elegido, el de GHL decide: un admin es gerente. */
+export const iaRoleOf = (advisor: Pick<Advisor, "role" | "iaRole">): IaRole =>
+  advisor.iaRole ?? (advisor.role === "admin" ? "manager" : "advisor")
+
 export type Advisor = {
   id: string
   name: string
+  /** Rol en GHL. Para Lezgo IA manda `iaRoleOf`. */
   role: AdvisorRole
+  /** Rol elegido en el panel para esta subcuenta; sin él, lo decide el de GHL. */
+  iaRole?: IaRole | null
+  /** Teléfono del usuario en GHL, tal cual viene. */
+  phone?: string | null
   /** `null` mientras la IA no corra en la subcuenta: no hay de dónde medirlo. */
   activeLeads: number | null
   /** Minutos que tarda en promedio en contestar a un lead. */

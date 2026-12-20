@@ -3,6 +3,7 @@ import "server-only"
 import { ToolLoopAgent, stepCountIs } from "ai"
 import { and, desc, eq } from "drizzle-orm"
 
+import { iaRoleOf } from "@/data/lezgo-ia"
 import { COPILOT_MODEL, model } from "@/lib/ai/model"
 import { usageCost } from "@/lib/ai/pricing"
 import { db, schema } from "@/db"
@@ -243,7 +244,8 @@ export async function answerInbound(
   const advisor = account.advisors.find((a) => a.id === last.recipient) ?? null
   const scope = leadScope({
     recipient: last.recipient,
-    role: advisor?.role ?? null,
+    // El alcance sigue al rol ante Lezgo IA, no al de GHL.
+    role: advisor ? (iaRoleOf(advisor) === "manager" ? "admin" : "user") : null,
     crmScope: settings.crmScope?.option,
   })
   const now = new Date()

@@ -14,7 +14,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import { iaStatusLabel, type IaStatus, type Subaccount } from "@/data/lezgo-ia"
+import { iaRoleOf, iaStatusLabel, type IaStatus, type Subaccount } from "@/data/lezgo-ia"
 import { cn } from "@/lib/utils"
 
 type StatusFilter = IaStatus | "todas"
@@ -140,7 +140,7 @@ export function SubaccountDirectory({
             <TableBody>
               {rows.map((s) => {
                 const chip = iaStatusLabel[s.status]
-                const admins = s.advisors.filter((a) => a.role === "admin").length
+                const managers = s.advisors.filter((a) => iaRoleOf(a) === "manager").length
                 const withAlerts = s.advisors.filter((a) => a.alerts).length
                 return (
                   <TableRow
@@ -174,7 +174,7 @@ export function SubaccountDirectory({
                     <TableCell className="num text-right">
                       {s.advisors.length}
                       <span className="ml-1 text-xs text-muted-foreground">
-                        · {admins} admin
+                        · {managers} {managers === 1 ? "gerente" : "gerentes"}
                       </span>
                     </TableCell>
                     <TableCell

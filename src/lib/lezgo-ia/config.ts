@@ -8,6 +8,7 @@ import {
   stageActionOptions,
   stageIdleOptions,
   type Advisor,
+  type IaRole,
   type IaStatus,
   type SettingValues,
   type StageRule,
@@ -39,6 +40,8 @@ export type StoredStageRules = Record<
 
 export type StoredAdvisor = {
   userId: string
+  /** Rol elegido para Lezgo IA; `null` = el de GHL decide. */
+  role?: IaRole | null
   alerts: boolean
   settings: SettingValues
   away: { from: string; to: string; coverage: string } | null
@@ -129,6 +132,7 @@ export const saveAccountInput = z.object({
     .array(
       z.object({
         userId: z.string().min(1).max(64),
+        role: z.enum(["manager", "advisor"]).nullable(),
         alerts: z.boolean(),
         settings: settingValues,
         away: z
@@ -164,6 +168,7 @@ export function toSaveInput(account: Subaccount): SaveAccountInput {
     ),
     advisors: account.advisors.map((a) => ({
       userId: a.id,
+      role: a.iaRole ?? null,
       alerts: a.alerts,
       settings: a.settings ?? {},
       away: a.away ?? null,
@@ -195,6 +200,7 @@ export function applyConfig(account: Subaccount, config: AccountConfig | undefin
       if (!saved) return a
       return {
         ...a,
+        iaRole: saved.role ?? null,
         alerts: saved.alerts,
         settings: saved.settings,
         away: saved.away ?? undefined,

@@ -1105,7 +1105,7 @@ type LezgoIaLink = {
  */
 const cachedLezgoIaSubaccount = unstable_cache(
   (link: LezgoIaLink) => subaccountSlot(() => readLezgoIaSubaccount(link)),
-  ["lezgo-ia-subaccount-v1"],
+  ["lezgo-ia-subaccount-v2"],
   { revalidate: 3600, tags: ["ghl-locations", "lezgo-ia"] },
 )
 
@@ -1306,6 +1306,7 @@ export async function getLezgoIaConfigs(
       defaultAccountConfig(row.ghlLocationId, timezoneOf.get(row.ghlLocationId))
     config.advisors[row.ghlUserId] = {
       userId: row.ghlUserId,
+      role: row.role === "manager" || row.role === "advisor" ? row.role : null,
       alerts: row.alerts,
       settings: row.settings as SettingValues,
       away:

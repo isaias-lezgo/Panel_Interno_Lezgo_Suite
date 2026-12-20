@@ -420,6 +420,22 @@ describe("planDeliveries", () => {
     })
     expect(none.skipped.map((s) => s.reason)).toEqual(["sin-gerente"])
   })
+
+  it("el rol elegido en el panel manda sobre el de GHL", () => {
+    const alerts = detect([opp({ assignedTo: null, createdAt: ago(45 * MIN), firstContactAt: null })])
+    const chosen = planDeliveries({
+      alerts,
+      account: account(),
+      // Ana, usuaria en GHL, lleva al equipo; Luis es el dueño y no quiere mensajes.
+      advisors: [
+        { ...advisors[0], iaRole: "manager" },
+        { ...advisors[1], iaRole: "advisor" },
+      ],
+      at: now,
+      sentKeys: new Set(),
+    })
+    expect(chosen.deliveries[0].recipient).toMatchObject({ id: "manager", members: ["Ana López"] })
+  })
 })
 
 describe("composeMessage", () => {

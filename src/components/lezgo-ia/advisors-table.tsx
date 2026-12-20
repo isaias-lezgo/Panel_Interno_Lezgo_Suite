@@ -2,8 +2,14 @@
 
 import { ChevronRightIcon } from "lucide-react"
 
-import { StatusChip } from "@/components/signal/status-chip"
 import { Button } from "@/components/ui/button"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
 import {
   Table,
@@ -14,9 +20,12 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import {
+  iaRoleLabel,
+  iaRoleOf,
   overriddenKeys,
   relativeTime,
   type Advisor,
+  type IaRole,
   type SettingValues,
 } from "@/data/lezgo-ia"
 import { initials } from "@/lib/format"
@@ -29,6 +38,7 @@ export function AdvisorsTable({
   now,
   onSelect,
   onAlertsChange,
+  onRoleChange,
 }: {
   now: string
   advisors: Advisor[]
@@ -37,13 +47,15 @@ export function AdvisorsTable({
   selectedId?: string
   onSelect: (advisorId: string) => void
   onAlertsChange: (advisorId: string, alerts: boolean) => void
+  /** `null` devuelve el rol a lo que diga GHL. */
+  onRoleChange: (advisorId: string, role: IaRole | null) => void
 }) {
   return (
     <Table>
       <TableHeader>
         <TableRow>
           <TableHead className="pl-4">Asesor</TableHead>
-          <TableHead>Rol</TableHead>
+          <TableHead>Rol en Lezgo IA</TableHead>
           <TableHead className="text-right">Leads</TableHead>
           <TableHead className="text-right">Responde en</TableHead>
           <TableHead>Última actividad</TableHead>
@@ -82,9 +94,10 @@ export function AdvisorsTable({
                 </span>
               </TableCell>
               <TableCell>
-                <StatusChip tone={advisor.role === "admin" ? "build" : "idle"}>
-                  {advisor.role === "admin" ? "Admin" : "Usuario"}
-                </StatusChip>
+                <RoleSelect
+                  advisor={advisor}
+                  onChange={(role) => onRoleChange(advisor.id, role)}
+                />
               </TableCell>
               <TableCell
                 className={cn(
@@ -144,5 +157,47 @@ export function AdvisorsTable({
         })}
       </TableBody>
     </Table>
+  )
+}
+
+/**
+ * Gerente o asesor ante Lezgo IA. "Como en GHL" deja que decida el rol del
+ * usuario allá (admin → gerente); elegir uno lo fija para esta subcuenta.
+ * El gerente recibe el resumen y lo que no tiene asesor asignado.
+ */
+function RoleSelect({
+  advisor,
+  onChange,
+}: {
+  advisor: Advisor
+  onChange: (role: IaRole | null) => void
+}) {
+  const fromGhl = iaRoleOf({ role: advisor.role })
+  const ghlRole = advisor.role === "admin" ? "admin" : "usuario"
+  const label = (value: string) =>
+    value === "auto" ? iaRoleLabel[fromGhl] : iaRoleLabel[value as IaRole]
+  return (
+    <div className="flex flex-col gap-0.5">
+      <Select
+        value={advisor.iaRole ?? "auto"}
+        onValueChange={(v) => onChange(v === "auto" ? null : (v as IaRole))}
+      >
+        <SelectTrigger
+          size="sm"
+          className="w-32"
+          aria-label={`Rol de ${advisor.name} en Lezgo IA`}
+        >
+          <SelectValue>{(v: string) => label(v)}</SelectValue>
+        </SelectTrigger>
+        <SelectContent className="min-w-52">
+          <SelectItem value="auto">Como en GHL · {iaRoleLabel[fromGhl]}</SelectItem>
+          <SelectItem value="manager">{iaRoleLabel.manager}</SelectItem>
+          <SelectItem value="advisor">{iaRoleLabel.advisor}</SelectItem>
+        </SelectContent>
+      </Select>
+      <span className="text-[11px] text-muted-foreground">
+        {advisor.iaRole ? `Elegido · ${ghlRole} en GHL` : `Automático · ${ghlRole} en GHL`}
+      </span>
+    </div>
   )
 }

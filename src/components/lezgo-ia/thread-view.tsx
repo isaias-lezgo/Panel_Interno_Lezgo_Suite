@@ -8,6 +8,8 @@ import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import {
   clockTime,
+  iaRoleLabel,
+  iaRoleOf,
   threadKindLabel,
   type Advisor,
   type Subaccount,
@@ -97,7 +99,7 @@ export function ThreadView({
           )}
         </div>
         <p className="mt-1 text-xs text-muted-foreground">
-          {advisor.name} · {advisor.role === "admin" ? "Admin" : "Usuario"} ·{" "}
+          {advisor.name} · {iaRoleLabel[iaRoleOf(advisor)]} ·{" "}
           {account.name}
           {thread.about && (
             <>

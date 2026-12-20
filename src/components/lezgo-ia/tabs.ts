@@ -3,12 +3,14 @@
 export type LezgoIaTab =
   | "resumen"
   | "configuracion"
+  | "padron"
   | "mensajes"
   | "bitacora"
 
 export const lezgoIaTabs: LezgoIaTab[] = [
   "resumen",
   "configuracion",
+  "padron",
   "mensajes",
   "bitacora",
 ]
