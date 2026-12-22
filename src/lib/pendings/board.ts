@@ -74,8 +74,9 @@ export type NamedLocation = { id: string; name: string; aliases: string[] }
 
 /**
  * La subcuenta que nombra el texto libre del tablero, o `null`. Primero el
- * nombre completo y después sus partes ("Zanda (Grupo DRT)"). Si apunta a más
- * de una no se elige: un pendiente en la cuenta equivocada es peor que uno
+ * nombre completo, luego sus partes ("Zanda (Grupo DRT)") y al final como
+ * inicio del nombre ("VAEO" es "VAEO & MESH"). Si apunta a más de una no se
+ * elige: un pendiente en la cuenta equivocada es peor que uno
  * sin cuenta.
  */
 export function matchLocation(client: string, locations: NamedLocation[]) {
@@ -91,6 +92,16 @@ export function matchLocation(client: string, locations: NamedLocation[]) {
   return (
     pick(new Set([whole]), (l) => new Set([normalizeName(l.name)])) ??
     pick(new Set([whole]), all) ??
-    pick(parts, all)
+    pick(parts, all) ??
+    startsWith(whole, locations)
   )
+}
+
+/** Solo por palabras completas, y solo si hay una: "Stanza" son tres. */
+function startsWith(whole: string, locations: NamedLocation[]) {
+  const hits = locations.filter((l) => {
+    const words = l.name.trim().split(/\s+/)
+    return words.some((_, i) => i > 0 && normalizeName(words.slice(0, i).join(" ")) === whole)
+  })
+  return whole.length >= 4 && hits.length === 1 ? hits[0] : null
 }

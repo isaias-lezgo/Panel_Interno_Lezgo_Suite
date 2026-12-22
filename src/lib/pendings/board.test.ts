@@ -47,6 +47,16 @@ describe("matchLocation", () => {
     expect(matchLocation("Grupo Brocksa", locations)?.id).toBe("bro")
     expect(matchLocation("Zanda (Grupo DRT)", locations)?.id).toBe("drt")
   })
+  it("encuentra por el inicio del nombre, si es una sola", () => {
+    const more = [
+      { id: "vaeo", name: "VAEO & MESH", aliases: [] },
+      { id: "s1", name: "Stanza Magnolia", aliases: [] },
+      { id: "s2", name: "Stanza Navarra", aliases: [] },
+    ]
+    expect(matchLocation("VAEO", more)?.id).toBe("vaeo")
+    expect(matchLocation("Stanza", more)).toBeNull()
+    expect(matchLocation("VAE", more)).toBeNull()
+  })
   it("no elige entre dos subcuentas", () => {
     expect(matchLocation("Hyundai", locations)).toBeNull()
   })
