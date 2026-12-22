@@ -6,6 +6,8 @@ import {
   mrrAtRisk,
   statusSince,
   usageDays,
+  usageGroup,
+  usageHeadline,
   type UsageReading,
 } from "./usage"
 
@@ -148,5 +150,53 @@ describe("mrrAtRisk", () => {
         row("e", null),
       ]),
     ).toEqual({ clients: 2, mrr: 200 })
+  })
+})
+
+describe("usageHeadline", () => {
+  const headline = (r: UsageReading) => usageHeadline(classifyUsage(r, client, today))
+
+  it("en declive manda la caída más fuerte", () => {
+    expect(headline(reading((i) => (i < 7 ? 1 : 10)))).toMatchObject({
+      value: "−90%",
+      detail: "7 leads en 7 días; lo normal eran 70",
+    })
+    expect(headline(reading((i) => (i < 30 ? 4 : 10)))).toMatchObject({
+      value: "−60%",
+      detail: "120 leads en 30 días; eran 300",
+    })
+  })
+
+  it("en riesgo por leads dice cuántos y no pierde el silencio", () => {
+    expect(
+      headline(reading((i) => (i < 2 ? 1 : 0), { lastMessageAt: "2026-12-09T18:00:00Z" })),
+    ).toEqual({
+      value: "2 leads",
+      detail: "en 30 días; eran 0",
+      extra: ["12 días sin mensajes: revisa si su WhatsApp sigue conectado"],
+    })
+  })
+
+  it("en riesgo solo por silencio no culpa a los leads", () => {
+    const h = headline(reading(() => 5, { lastMessageAt: "2026-12-09T18:00:00Z" }))
+    expect(h.value).toBe("Sin mensajes")
+    expect(h.extra).toEqual(["150 leads en 30 días"])
+  })
+})
+
+describe("tablero", () => {
+  it("la curva va del más viejo al más nuevo, sin importaciones", () => {
+    const u = classifyUsage(reading((i) => (i === 41 ? 1634 : i < 5 ? 3 : 1)), client, today)
+    expect(u.trend).toHaveLength(12)
+    expect(u.trend.at(-1)).toBe(15)
+    expect(u.trend[0]).toBe(5)
+    expect(Math.max(...u.trend)).toBe(15)
+  })
+
+  it("quien ya no es cliente no ocupa lugar entre lo urgente", () => {
+    const usage = classifyUsage(reading(() => 0, silent), client, today)
+    expect(usageGroup({ orphaned: false, usage })).toBe("act")
+    expect(usageGroup({ orphaned: true, usage })).toBe("former")
+    expect(usageGroup({ orphaned: false, usage: null })).toBe("unread")
   })
 })

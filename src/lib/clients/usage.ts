@@ -9,6 +9,9 @@ import { daysBetween, mexicoDay } from "@/lib/time"
 /** Días completos que se leen: 30 y los 30 anteriores. Hoy no cuenta. */
 export const USAGE_DAYS = 60
 
+/** Cada punto de la curva junta estos días: uno suelto es puro ruido. */
+const TREND_DAYS = 5
+
 /** Una importación: un día con más de esto y más de 10 veces lo normal. */
 const IMPORT_MIN = 50
 const IMPORT_TIMES = 10
@@ -96,6 +99,11 @@ export type Usage = {
   reasons: string[]
   leads30: number
   leadsPrev30: number
+  /** Leads de los últimos 7 días y de una semana normal (promedio de las 4 anteriores). */
+  week: number
+  usualWeek: number
+  /** Leads de los 60 días en tramos de 5, del más viejo al más nuevo. */
+  trend: number[]
   /** Días descartados por importación, dentro de los 60. */
   imports: { day: string; count: number }[]
 }
@@ -158,6 +166,9 @@ export function classifyUsage(
       reasons: [accessReason[reading.access]],
       leads30: 0,
       leadsPrev30: 0,
+      week: 0,
+      usualWeek: 0,
+      trend: [],
       imports: [],
     }
   }
@@ -174,6 +185,9 @@ export function classifyUsage(
   const leadsPrev30 = sum(30, 60)
   const week = sum(0, 7)
   const usualWeek = sum(7, 35) / 4
+  const trend = Array.from({ length: USAGE_DAYS / TREND_DAYS }, (_, i) =>
+    sum(i * TREND_DAYS, (i + 1) * TREND_DAYS),
+  ).reverse()
   const since = (at: string | null) => (at ? daysBetween(mexicoDay(at), today) : null)
   const silent = since(reading.lastMessageAt)
   const result = (status: UsageStatus, reasons: string[]): Usage => ({
@@ -181,6 +195,9 @@ export function classifyUsage(
     reasons,
     leads30,
     leadsPrev30,
+    week,
+    usualWeek,
+    trend,
     imports,
   })
 
@@ -283,4 +300,74 @@ export function mrrAtRisk(
   }
   const clients = [...byClient.values()].filter((c) => c.allAtRisk)
   return { clients: clients.length, mrr: clients.reduce((s, c) => s + c.mrr, 0) }
+}
+
+/**
+ * Las columnas del tablero, por lo que toca hacer. `former` son los que ya no
+ * tienen oportunidad ganada: no hay nada que salvar ahí.
+ */
+export type UsageGroup =
+  | "act"
+  | "watch"
+  | "healthy"
+  | "starting"
+  | "no_access"
+  | "former"
+  | "unread"
+
+const groupOf: Record<UsageStatus, UsageGroup> = {
+  zombie: "act",
+  risk: "act",
+  declining: "watch",
+  stable: "healthy",
+  busy: "healthy",
+  starting: "starting",
+  no_access: "no_access",
+}
+
+export function usageGroup(row: { orphaned: boolean; usage: Usage | null }): UsageGroup {
+  if (row.orphaned) return "former"
+  return row.usage ? groupOf[row.usage.status] : "unread"
+}
+
+/**
+ * La cifra grande de la tarjeta, lo que la explica y las demás alertas. Solo
+ * para lo que pide atención: zombi, en riesgo o en declive.
+ */
+export function usageHeadline(usage: Usage): {
+  value: string
+  detail: string
+  extra: string[]
+} {
+  const { leads30, leadsPrev30, week, usualWeek, reasons } = usage
+  if (usage.status === "declining") {
+    const month = leadsPrev30 >= MONTH_BASE ? dropOf(leads30, leadsPrev30) : 0
+    const recent = usualWeek >= WEEK_BASE ? dropOf(week, usualWeek) : 0
+    return recent > month
+      ? {
+          value: `−${recent}%`,
+          detail: `${plural(week, "lead", "leads")} en 7 días; lo normal eran ${Math.round(usualWeek)}`,
+          extra: [],
+        }
+      : {
+          value: `−${month}%`,
+          detail: `${plural(leads30, "lead", "leads")} en 30 días; eran ${leadsPrev30.toLocaleString("es-MX")}`,
+          extra: [],
+        }
+  }
+  if (usage.status === "zombie" || leads30 < LOW_LEADS) {
+    return {
+      value: plural(leads30, "lead", "leads"),
+      detail:
+        usage.status === "zombie"
+          ? "ni mensajes en 30 días"
+          : `en 30 días; ${leadsPrev30 === 1 ? "era" : "eran"} ${leadsPrev30.toLocaleString("es-MX")}`,
+      extra: usage.status === "zombie" ? [] : reasons.slice(1),
+    }
+  }
+  return {
+    value: "Sin mensajes",
+    detail: reasons[0],
+    extra: [`${plural(leads30, "lead", "leads")} en 30 días`],
+  }
 }

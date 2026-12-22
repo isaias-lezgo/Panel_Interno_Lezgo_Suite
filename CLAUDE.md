@@ -395,6 +395,12 @@ el 21 de diciembre de 2026:
   silencio.
 - Un fallo pasajero no guarda foto: queda la anterior.
 
+La pestaña abre en un tablero por urgencia (`usage-board.tsx`): Actúa ya (zombi
+y en riesgo), Vigila (en declive) y Sanas, con la curva de leads de 60 días; En
+arranque, Sin acceso y "Ya no son clientes" (sin oportunidad ganada) van
+plegados abajo. Nada se arrastra: el estado lo dan los datos. Cada curva va en
+su propia escala y sin importaciones. `?vista=tabla` abre la tabla.
+
 **Lezgo IA.** El producto aún no existe; la vista es una vista previa sobre
 datos reales. Con GHL y Neon, `getLezgoIaData()` toma las subcuentas de
 `client_ghl_locations` y sus usuarios de GHL como asesores. Todo lo que

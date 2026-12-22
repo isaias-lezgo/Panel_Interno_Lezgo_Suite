@@ -3,7 +3,7 @@ import Link from "next/link"
 import { ClientsTable } from "@/components/clients/clients-table"
 import { SyncButton } from "@/components/clients/sync-button"
 import { UsageRefreshButton } from "@/components/clients/usage-refresh-button"
-import { UsageTable } from "@/components/clients/usage-table"
+import { UsageView } from "@/components/clients/usage-view"
 import { Instrument, PageHeader } from "@/components/panel/page-header"
 import { syncClientsIfStale } from "@/lib/clients/sync"
 import { mrrAtRisk } from "@/lib/clients/usage"
@@ -33,9 +33,10 @@ const stamp = (at: string) =>
 export default async function ClientesPage({
   searchParams,
 }: {
-  searchParams: Promise<{ tab?: string }>
+  searchParams: Promise<{ tab?: string; vista?: string }>
 }) {
-  const tab = (await searchParams).tab === "uso" ? "uso" : "cartera"
+  const { tab: asked, vista } = await searchParams
+  const tab = asked === "uso" ? "uso" : "cartera"
 
   // Sync silenciosa si la última tiene más de una hora. Si falla, la lista
   // sigue saliendo de Neon y el botón muestra el error al apretarlo.
@@ -93,7 +94,11 @@ export default async function ClientesPage({
         )}
 
         {tab === "uso" ? (
-          <UsageSection rows={rows} currency={currency} />
+          <UsageSection
+            rows={rows}
+            currency={currency}
+            view={vista === "tabla" ? "tabla" : "tablero"}
+          />
         ) : (
           <Instrument label="Cartera completa" hint={hint}>
             <ClientsTable clients={rows} currency={currency} />
@@ -132,9 +137,11 @@ function TabLink({
 async function UsageSection({
   rows,
   currency,
+  view,
 }: {
   rows: ClientRow[]
   currency: Currency
+  view: "tablero" | "tabla"
 }) {
   const board = await getUsageBoard(rows)
   const risk = mrrAtRisk(
@@ -143,7 +150,7 @@ async function UsageSection({
   const hint = board.readAt
     ? [
         `${money(risk.mrr, currency)} MRR en riesgo`,
-        `${risk.clients} ${risk.clients === 1 ? "cliente" : "clientes"} con todas sus subcuentas en zombi o en riesgo`,
+        `${risk.clients} ${risk.clients === 1 ? "cliente" : "clientes"} con todas sus subcuentas en riesgo`,
         `lectura ${stamp(board.readAt)}`,
       ].join(" · ")
     : "Todavía no hay ninguna lectura"
@@ -155,14 +162,18 @@ async function UsageSection({
           {board.error}
         </p>
       )}
-      <Instrument label="Uso por subcuenta" hint={hint}>
-        <UsageTable rows={board.rows} currency={currency} />
-      </Instrument>
+      <UsageView
+        rows={board.rows}
+        currency={currency}
+        hint={hint}
+        initialView={view}
+      />
       <p className="text-xs text-muted-foreground">
         Se lee de GoHighLevel cada madrugada. Un lead es un contacto nuevo; cuentan
         solo días completos y se descartan los días que parecen una importación.
         GoHighLevel no nos dice si un WhatsApp está desconectado: el silencio es la
-        señal.
+        señal. Cada curva son los leads de 60 días en su propia escala: compara
+        formas, no alturas.
       </p>
     </>
   )
