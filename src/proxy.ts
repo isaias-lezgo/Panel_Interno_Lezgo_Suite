@@ -17,6 +17,7 @@ const CRON = [
   "/api/lezgo-ia/cron/rapida",
   "/api/clientes/uso/cron",
 ]
+const MCP = "/api/mcp"
 
 export function proxy(request: NextRequest) {
   const lock = panelLock()
@@ -33,6 +34,8 @@ export function proxy(request: NextRequest) {
   // El webhook y los cron no traen sesión: los cierra su propio secreto.
   if (pathname === LEZGO_IA_WEBHOOK && request.method === "POST") return NextResponse.next()
   if (CRON.includes(pathname) && request.method === "GET") return NextResponse.next()
+  // El MCP lo cierra PANEL_MCP_TOKEN (`src/lib/mcp/auth.ts`).
+  if (pathname === MCP) return NextResponse.next()
 
   const token = request.cookies.get(SESSION_COOKIE)?.value
   const signedIn = verifySessionToken(token, lock.user, lock.password)

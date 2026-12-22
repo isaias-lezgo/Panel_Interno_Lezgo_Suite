@@ -258,7 +258,10 @@ function orderChecklist(items: ChecklistItem[]) {
  */
 export async function listPendings(): Promise<Pending[]> {
   if (!db) return demo.pendings
-  return (await db.select().from(schema.pendings)) as Pending[]
+  const rows = await db.select().from(schema.pendings)
+  // Uno del tablero que se borró en el panel deja su fila para que la
+  // siguiente sincronización no lo vuelva a crear.
+  return rows.filter((r) => !r.board?.deleted) as Pending[]
 }
 
 /**

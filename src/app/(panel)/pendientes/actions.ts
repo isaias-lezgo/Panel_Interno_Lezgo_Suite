@@ -1,7 +1,7 @@
 "use server"
 
 import { refresh } from "next/cache"
-import { eq } from "drizzle-orm"
+import { and, eq, isNotNull, sql } from "drizzle-orm"
 
 import { db, schema } from "@/db"
 import { isPendingOwner, type PendingOwner } from "@/lib/pendings/owners"
@@ -95,10 +95,20 @@ export async function setPendingNotUrgent(
 /** Los pendientes no se editan: se borran y se vuelven a escribir. */
 export async function deletePending(id: string): Promise<Done> {
   if (!db) return { ok: false, error: NO_DB }
-  const [row] = await db
-    .delete(schema.pendings)
-    .where(eq(schema.pendings.id, id))
-    .returning({ id: schema.pendings.id })
+  const table = schema.pendings
+  // Uno del tablero de Claude no se borra de verdad: volvería a crearse.
+  const [kept] = await db
+    .update(table)
+    .set({
+      done: true,
+      doneAt: new Date().toISOString(),
+      board: sql`${table.board} || '{"deleted": true}'::jsonb`,
+    })
+    .where(and(eq(table.id, id), isNotNull(table.board)))
+    .returning({ id: table.id })
+  const [row] = kept
+    ? [kept]
+    : await db.delete(table).where(eq(table.id, id)).returning({ id: table.id })
   if (!row) return { ok: false, error: "Ese pendiente ya no existe." }
   refresh()
   return { ok: true }

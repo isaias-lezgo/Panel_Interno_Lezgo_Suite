@@ -11,6 +11,8 @@ import {
   timestamp,
 } from "drizzle-orm/pg-core"
 
+import type { BoardState } from "@/lib/pendings/board"
+
 import type { UsageReading, UsageStatus } from "../lib/clients/usage"
 
 /**
@@ -211,6 +213,8 @@ export const implementationContacts = pgTable(
  * Marcar hecho no borra: `done_at` ordena los tachados al pie del grupo.
  * `owner` es la pestaña en la que vive (`src/lib/pendings/owners.ts`).
  * `not_urgent` lo manda al pie de los abiertos de su grupo: puede esperar.
+ * `board` solo existe en los que vienen del tablero de Claude: lo último que
+ * dijo el tablero, para saber quién cambió qué (`src/lib/pendings/board.ts`).
  */
 export const pendings = pgTable("pendings", {
   id: text("id").primaryKey(),
@@ -224,6 +228,7 @@ export const pendings = pgTable("pendings", {
   createdAt: timestamp("created_at", { withTimezone: true, mode: "string" })
     .notNull()
     .defaultNow(),
+  board: jsonb("board").$type<BoardState>(),
 })
 
 /**
