@@ -4,6 +4,7 @@ import {
   classifyUsage,
   findImports,
   mrrAtRisk,
+  mrrByGroup,
   statusSince,
   usageDays,
   usageGroup,
@@ -203,5 +204,40 @@ describe("tablero", () => {
     expect(usageGroup({ orphaned: false, usage })).toBe("act")
     expect(usageGroup({ orphaned: true, usage })).toBe("former")
     expect(usageGroup({ orphaned: false, usage: null })).toBe("unread")
+  })
+})
+
+describe("mrrByGroup", () => {
+  const healthy = classifyUsage(reading(() => 10), client, today)
+  const dead = classifyUsage(reading(() => 0, silent), client, today)
+  const closed = classifyUsage(reading(() => 0, { access: "inactive" }), client, today)
+  const row = (clientId: string, usage: typeof healthy, mrr: number | null = 100, orphaned = false) => ({
+    clientId,
+    usage,
+    mrr,
+    orphaned,
+  })
+  const rows = [
+    row("a", dead),
+    row("a", dead),
+    row("b", dead),
+    row("b", healthy),
+    row("c", dead),
+    row("c", closed),
+    row("d", dead, null),
+    row("e", dead, 100, true),
+  ]
+  const money = mrrByGroup(rows)
+
+  it("cada cliente suma una vez, donde está su subcuenta más sana", () => {
+    expect(money.get("act")).toEqual({ mrr: 200, clients: 3, withoutMrr: 1, elsewhere: 1 })
+    expect(money.get("healthy")).toEqual({ mrr: 100, clients: 1, withoutMrr: 0, elsewhere: 0 })
+    expect(money.get("no_access")).toEqual({ mrr: 0, clients: 0, withoutMrr: 0, elsewhere: 1 })
+    expect(money.get("former")?.mrr).toBe(100)
+  })
+
+  it("lo de Actúa ya es el mismo MRR en riesgo del encabezado", () => {
+    const risk = mrrAtRisk(rows.map((r) => ({ ...r, status: r.usage.status })))
+    expect(money.get("act")).toMatchObject(risk)
   })
 })

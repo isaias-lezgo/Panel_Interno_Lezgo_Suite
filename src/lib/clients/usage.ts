@@ -372,3 +372,56 @@ export function usageHeadline(usage: Usage): {
     extra: [`${plural(leads30, "lead", "leads")} en 30 días`],
   }
 }
+
+/** De la mejor a la peor: un cliente cuenta donde está su subcuenta más sana. */
+const healthFirst: UsageGroup[] = [
+  "healthy",
+  "starting",
+  "watch",
+  "act",
+  "no_access",
+  "unread",
+  "former",
+]
+
+export type GroupMoney = {
+  /** MRR de los clientes que cuentan en este grupo. */
+  mrr: number
+  clients: number
+  /** De esos, cuántos no tienen MRR: el importe no los incluye. */
+  withoutMrr: number
+  /** Clientes con una subcuenta aquí que cuentan en otro grupo más sano. */
+  elsewhere: number
+}
+
+/**
+ * El MRR de cada grupo. Es del cliente, no de la subcuenta: cada cliente suma
+ * una sola vez, con la misma regla que `mrrAtRisk`, así que los grupos suman
+ * la cartera sin contar a nadie dos veces ni inventar un reparto.
+ */
+export function mrrByGroup(
+  rows: { clientId: string; mrr: number | null; orphaned: boolean; usage: Usage | null }[],
+): Map<UsageGroup, GroupMoney> {
+  const byClient = new Map<string, { mrr: number | null; groups: Set<UsageGroup> }>()
+  for (const r of rows) {
+    const client = byClient.get(r.clientId) ?? { mrr: r.mrr, groups: new Set() }
+    client.groups.add(usageGroup(r))
+    byClient.set(r.clientId, client)
+  }
+  const out = new Map<UsageGroup, GroupMoney>()
+  for (const { mrr, groups } of byClient.values()) {
+    const home = healthFirst.find((g) => groups.has(g))
+    for (const g of groups) {
+      const sum = out.get(g) ?? { mrr: 0, clients: 0, withoutMrr: 0, elsewhere: 0 }
+      if (g === home) {
+        sum.mrr += mrr ?? 0
+        sum.clients += 1
+        if (!mrr) sum.withoutMrr += 1
+      } else {
+        sum.elsewhere += 1
+      }
+      out.set(g, sum)
+    }
+  }
+  return out
+}

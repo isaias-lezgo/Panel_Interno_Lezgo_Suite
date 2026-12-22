@@ -306,6 +306,21 @@ para que marcar uno lo reordene al instante; el nombre del grupo se resuelve
 en vivo contra GHL y cae al que se guardó al escribirlo. Escribe solo a
 Neon: un pendiente no existe en GoHighLevel.
 
+**MCP del panel** (`/api/mcp`, `src/lib/mcp/`). Lo que Claude usa desde
+claude.ai, Cowork o Claude Code, con `Authorization: Bearer $PANEL_MCP_TOKEN`.
+Tres herramientas: `client_usage` (la foto diaria de uso, importes en pesos y
+no en centavos), `list_pendings` y `sync_board_pendings`, la única que
+escribe, y solo a Neon. No manda mensajes a clientes: eso va por el conector
+de Lezgo Suite, con aprobación. `sync_board_pendings` pasa al panel el tablero
+"Pendientes de Operaciones" de Claude: cada uno vive en `pendings` como
+`tb_<id>`. "Esperando respuesta" cae en Isaías como no urgente y "Claude te
+espera" no se pasa. Los dos lados se pueden marcar: `pendings.board` guarda lo
+último que dijo el tablero y manda quien cambió desde entonces
+(`src/lib/pendings/board.ts`); lo cambiado en el panel vuelve en `updateBoard`
+para que quien llama lo escriba en el tablero. Borrar uno de esos en el panel
+lo esconde (`deleted`) en vez de quitar la fila, o la siguiente sincronización
+lo crearía de nuevo.
+
 **Facturación.** La vista es la cobranza de un mes (`?mes=YYYY-MM`,
 en GMT-6), armada en `src/lib/stripe/cobranza.ts`: seis cifras (cobrado,
 por cobrar, total, facturas sin cobrar, recargas, requieren atención), dos
@@ -401,6 +416,8 @@ y en riesgo), Vigila (en declive) y Sanas, con la curva de leads de 60 días; En
 arranque, Sin acceso y "Ya no son clientes" (sin oportunidad ganada) van
 plegados abajo. Nada se arrastra: el estado lo dan los datos. Cada curva va en
 su propia escala y sin importaciones. `?vista=tabla` abre la tabla.
+La barra de salud dice el MRR de cada grupo al pasar el puntero (`mrrByGroup`):
+cada cliente suma una vez, en el grupo de su subcuenta más sana.
 
 **Lezgo IA.** El producto aún no existe; la vista es una vista previa sobre
 datos reales. Con GHL y Neon, `getLezgoIaData()` toma las subcuentas de
@@ -641,7 +658,7 @@ pnpm build        # build de producción
 pnpm start        # sirve el build
 pnpm typecheck    # tsc --noEmit
 pnpm lint         # eslint
-pnpm test         # vitest, 29 archivos: Stripe y cobranza, clientes, filtros, uso de cuentas, entregas, pendientes, Lezgo IA, ritmo de GHL, hora, reintento y sesión
+pnpm test         # vitest, 30 archivos: Stripe y cobranza, clientes, filtros, uso de cuentas, entregas, pendientes, Lezgo IA, ritmo de GHL, hora, reintento y sesión
 pnpm db:push      # aplica el esquema a Neon — interactivo, necesita TTY
 pnpm db:generate  # escribe el SQL de la migración en drizzle/
 pnpm db:seed      # carga src/data/demo.ts en Neon — VACÍA las tablas primero
@@ -672,6 +689,7 @@ devuelven un error explicado en la interfaz.
 | `LEZGO_IA_WEBHOOK_SECRET` | Secreto alterno del webhook de mensajes entrantes (`x-lezgo-ia-secret` o `?secreto=`) y el único que abre `?simular=1`. Vacía = solo entra la firma de GHL |
 | `LEZGO_IA_WRITE_ACTIONS` | Deja al asistente crear tareas y marcar perdidos: `interna` solo en la subcuenta Lezgo Suite, `1` en todas. Vacía = solo lectura |
 | `CRON_SECRET` | Secreto de las rutas de cron (Lezgo IA y uso de cuentas): lo mandan las programaciones de Vercel. Vacía = la ruta no corre nada |
+| `PANEL_MCP_TOKEN` | Token del MCP del panel (`/api/mcp`), mínimo 32 caracteres. Vacía = la ruta no contesta |
 | `PANEL_USER` / `PANEL_PASSWORD` | Candado del panel (`/entrar` + cookie). Sin contraseña en local no pide login |
 
 ## Cuidados
@@ -690,7 +708,8 @@ devuelven un error explicado en la interfaz.
   el `POST` a `/api/lezgo-ia/entrada`, el webhook de GHL, que exige la firma
   de GHL o `LEZGO_IA_WEBHOOK_SECRET`, y el `GET` a `/api/lezgo-ia/cron`,
   `/api/lezgo-ia/cron/rapida` y `/api/clientes/uso/cron`, que exigen
-  `CRON_SECRET` (`src/lib/cron-auth.ts`). En producción, sin `PANEL_PASSWORD` no
+  `CRON_SECRET` (`src/lib/cron-auth.ts`), y `/api/mcp`, que exige
+  `PANEL_MCP_TOKEN` (`src/lib/mcp/auth.ts`). En producción, sin `PANEL_PASSWORD` no
   entra nadie. La protección de Vercel del proyecto es la estándar, que **no**
   cubre el dominio de producción: el candado es lo único que lo cierra. No lo
   quites ni lo relajes sin reemplazo.

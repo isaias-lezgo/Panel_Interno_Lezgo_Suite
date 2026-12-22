@@ -5,6 +5,9 @@ import { LayoutGridIcon, Table2Icon } from "lucide-react"
 
 import { Instrument } from "@/components/panel/page-header"
 import { Button } from "@/components/ui/button"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { mrrByGroup, type GroupMoney, type UsageGroup } from "@/lib/clients/usage"
+import { money } from "@/lib/format"
 import type { Currency, UsageRow } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
@@ -33,6 +36,11 @@ export function UsageView({
   const [view, setView] = useState<View>(initialView)
   const groups = groupRows(rows)
   const present = groupOrder.filter((g) => groups[g].length > 0)
+  const byGroup = mrrByGroup(rows)
+  const total = [...byGroup.values()].reduce((sum, g) => sum + g.mrr, 0)
+  const tip = (g: UsageGroup) => (
+    <GroupTip label={groupLabel[g].label} sum={byGroup.get(g)!} total={total} currency={currency} />
+  )
 
   const choose = (next: View) => {
     setView(next)
@@ -65,25 +73,44 @@ export function UsageView({
         }
       >
         {present.length > 0 && (
-          <div className="space-y-3 px-4 py-4">
-            <div aria-hidden className="flex h-2.5 gap-0.5">
+          <div className="space-y-1 px-4 pt-2 pb-4">
+            {/* La barra es para el puntero; con teclado, la leyenda dice lo mismo. */}
+            <div aria-hidden className="flex gap-0.5">
               {present.map((g) => (
-                <span
-                  key={g}
-                  className={cn("min-w-1 rounded-sm", groupFill(g))}
-                  style={{ flexGrow: groups[g].length, flexBasis: 0 }}
-                />
+                <Tooltip key={g}>
+                  <TooltipTrigger
+                    tabIndex={-1}
+                    className="group/seg min-w-1 cursor-default py-2"
+                    style={{ flexGrow: groups[g].length, flexBasis: 0 }}
+                  >
+                    <span
+                      className={cn(
+                        "block h-2.5 rounded-sm transition-transform group-hover/seg:scale-y-150",
+                        groupFill(g),
+                      )}
+                    />
+                  </TooltipTrigger>
+                  {tip(g)}
+                </Tooltip>
               ))}
             </div>
             <ul className="flex flex-wrap gap-x-5 gap-y-1.5 text-xs">
               {present.map((g) => (
-                <li key={g} className="flex items-center gap-1.5">
-                  <span
-                    aria-hidden
-                    className={cn("size-2 rounded-full", groupFill(g))}
-                  />
-                  {groupLabel[g].label}
-                  <span className="num text-muted-foreground">{groups[g].length}</span>
+                <li key={g}>
+                  <Tooltip>
+                    <TooltipTrigger
+                      aria-label={`${groupLabel[g].label}: ${groups[g].length} subcuentas, ${money(byGroup.get(g)!.mrr, currency)} de MRR`}
+                      className="flex cursor-default items-center gap-1.5 rounded-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                    >
+                      <span
+                        aria-hidden
+                        className={cn("size-2 rounded-full", groupFill(g))}
+                      />
+                      {groupLabel[g].label}
+                      <span className="num text-muted-foreground">{groups[g].length}</span>
+                    </TooltipTrigger>
+                    {tip(g)}
+                  </Tooltip>
                 </li>
               ))}
             </ul>
@@ -99,5 +126,39 @@ export function UsageView({
         <UsageBoardView rows={rows} currency={currency} />
       )}
     </div>
+  )
+}
+
+const clientCount = (n: number) => `${n} ${n === 1 ? "cliente" : "clientes"}`
+
+/** Lo que vale un grupo. El MRR es del cliente: quien tiene varias subcuentas cuenta una vez. */
+function GroupTip({
+  label,
+  sum,
+  total,
+  currency,
+}: {
+  label: string
+  sum: GroupMoney
+  total: number
+  currency: Currency
+}) {
+  return (
+    <TooltipContent className="block space-y-0.5 py-2">
+      <p>{label}</p>
+      <p className="num text-base font-medium">{money(sum.mrr, currency)} al mes</p>
+      <p className="num opacity-80">
+        {total > 0 && `${Math.round((sum.mrr / total) * 100)}% del MRR · `}
+        {clientCount(sum.clients)}
+        {sum.withoutMrr > 0 && ` (${sum.withoutMrr} sin MRR)`}
+      </p>
+      {sum.elsewhere > 0 && (
+        <p className="num opacity-80">
+          {sum.elsewhere === 1
+            ? "Otro cliente cuenta en un grupo más sano por otra subcuenta"
+            : `Otros ${sum.elsewhere} clientes cuentan en un grupo más sano por otra subcuenta`}
+        </p>
+      )}
+    </TooltipContent>
   )
 }
