@@ -21,7 +21,7 @@ subcuentas de GHL. No es una estadística de uso ni un reporte para el cliente.
 ## Categorías, por subcuenta, en orden
 
 1. **Sin acceso** — GHL no deja leerla.
-2. **En arranque** — cliente en implementación o ganado hace menos de 60 días. No se juzga.
+2. **En arranque** — cliente ganado hace menos de 45 días, esté o no en implementación (el 22 de diciembre de 2026 se quitó la exención sin tope de la etapa y se bajó de 60 a 45). No se juzga.
 3. **Zombi** — 30 días sin leads ni mensajes.
 4. **En riesgo** — menos de 10 leads en 30 días, o 7 días o más sin mensajes si antes los había.
 5. **En declive** — leads −30 % contra los 30 días previos, o −50 % en 7 días contra el promedio de las 4 semanas anteriores.

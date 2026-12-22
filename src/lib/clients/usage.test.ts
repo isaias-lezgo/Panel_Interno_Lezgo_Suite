@@ -83,13 +83,18 @@ describe("classifyUsage", () => {
     expect(status(reading(() => 0, email))).toBe("risk")
   })
 
-  it("en implementación o recién ganada no se juzga", () => {
+  it("los primeros 45 días no se juzga, y seguir en implementación no lo alarga", () => {
     const empty = reading(() => 0, silent)
-    expect(status(empty, { ...client, stage: "Proceso de Implementación" })).toBe("starting")
-    const recent = classifyUsage(empty, { ...client, wonAt: "2026-11-01" }, today)
+    const implementing = { stage: "Proceso de Implementación", wonAt: "2026-11-07" }
+    expect(classifyUsage(empty, implementing, today).reasons[0]).toBe(
+      "En implementación, cliente desde hace 44 días",
+    )
+    expect(status(empty, { ...implementing, wonAt: "2026-11-06" })).toBe("zombie")
+    expect(status(empty, { ...client, wonAt: "2026-11-06" })).toBe("zombie")
+    const recent = classifyUsage(empty, { ...client, wonAt: "2026-11-11" }, today)
     expect(recent.status).toBe("starting")
     // No se juzga, pero la señal no se esconde.
-    expect(recent.reasons).toEqual(["Cliente desde hace 50 días", "Sin leads en 30 días"])
+    expect(recent.reasons).toEqual(["Cliente desde hace 40 días", "Sin leads en 30 días"])
   })
 
   it("sin acceso manda sobre todo lo demás", () => {

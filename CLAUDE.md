@@ -377,8 +377,9 @@ programación `uso-de-cuentas` de Vercel, por `/api/clientes/uso/cron`, o el
 botón "Actualizar uso". Leer la cartera entera tarda cerca de un minuto; por
 eso nunca se lee en vivo. Solo lee de GHL, con la app OAuth. Se guarda la
 lectura cruda y el estado se deduce al mostrar en `src/lib/clients/usage.ts`,
-en este orden: Sin acceso; En arranque (en implementación o ganado hace menos
-de 60 días: no se juzga, pero sus señales se dicen); Zombi (30 días sin leads ni
+en este orden: Sin acceso; En arranque (ganado hace menos de 45 días, esté o no
+en implementación: la etapa de GHL solo cambia el texto, para que una olvidada
+ahí no esconda a quien se apaga; no se juzga, pero sus señales se dicen); Zombi (30 días sin leads ni
 mensajes); En riesgo (menos de 10 leads en 30 días, o 7 días sin mensajes si
 antes los había); En declive (leads −30% contra los 30 días previos, o −50% en
 la semana contra el promedio de las 4 anteriores); Muy activa (15 leads al día

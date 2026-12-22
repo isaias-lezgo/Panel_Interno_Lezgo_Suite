@@ -16,7 +16,7 @@ const TREND_DAYS = 5
 const IMPORT_MIN = 50
 const IMPORT_TIMES = 10
 
-const NEW_CLIENT_DAYS = 60
+const NEW_CLIENT_DAYS = 45
 const SILENT_DAYS = 7
 const LOW_LEADS = 10
 const BUSY_PER_DAY = 15
@@ -88,7 +88,7 @@ export const usageLabel: Record<
   starting: {
     label: "En arranque",
     tone: "build",
-    rule: "En implementación o con menos de 60 días; no se juzga",
+    rule: "Ganada hace menos de 45 días, esté o no en implementación; no se juzga",
   },
   no_access: { label: "Sin acceso", tone: "idle", rule: "GoHighLevel no deja leerla" },
 }
@@ -216,15 +216,16 @@ export function classifyUsage(
         : `${silent} días sin mensajes: revisa si su WhatsApp sigue conectado`,
     )
   }
-  // No se juzga, pero lo que en otra cuenta sería una alerta se dice igual.
-  if (
-    context.stage.toLowerCase().includes("implementaci") ||
-    daysBetween(context.wonAt, today) < NEW_CLIENT_DAYS
-  ) {
+  // No se juzga, pero lo que en otra cuenta sería una alerta se dice igual. La
+  // etapa solo cambia el texto: una implementación olvidada en GHL no puede
+  // esconder para siempre a una cuenta que se apaga.
+  const age = Math.max(0, daysBetween(context.wonAt, today))
+  if (age < NEW_CLIENT_DAYS) {
+    const since = `liente desde hace ${plural(age, "día", "días")}`
     return result("starting", [
       context.stage.toLowerCase().includes("implementaci")
-        ? "En implementación"
-        : `Cliente desde hace ${plural(Math.max(0, daysBetween(context.wonAt, today)), "día", "días")}`,
+        ? `En implementación, c${since}`
+        : `C${since}`,
       ...risk,
     ])
   }
