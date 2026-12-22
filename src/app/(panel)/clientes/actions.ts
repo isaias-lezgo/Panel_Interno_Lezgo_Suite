@@ -5,6 +5,7 @@ import { eq } from "drizzle-orm"
 
 import { db, schema } from "@/db"
 import { syncClientsFromGhl, type SyncResult } from "@/lib/clients/sync"
+import { syncUsage, type UsageSyncResult } from "@/lib/clients/usage-sync"
 import {
   listChargeAccountOptions,
   listSubscriptionOptions,
@@ -24,6 +25,13 @@ const NO_DB = "Sin base de datos: los enlaces no se guardan en modo demo."
 
 export async function syncClients(): Promise<SyncResult> {
   const result = await syncClientsFromGhl()
+  refresh()
+  return result
+}
+
+/** Lee de GHL el uso de cada subcuenta. Solo escribe la foto en Neon. */
+export async function refreshUsage(): Promise<UsageSyncResult> {
+  const result = await syncUsage()
   refresh()
   return result
 }

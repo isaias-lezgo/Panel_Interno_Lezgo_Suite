@@ -11,6 +11,8 @@ import {
   timestamp,
 } from "drizzle-orm/pg-core"
 
+import type { UsageReading, UsageStatus } from "../lib/clients/usage"
+
 /**
  * Schema mirrors the domain types in `src/lib/types.ts` one-to-one so the
  * repository can hand rows straight to the UI without a mapping layer.
@@ -90,6 +92,25 @@ export const clientGhlLocations = pgTable("client_ghl_locations", {
   linkedBy: text("linked_by").notNull(),
   linkedAt: timestamp("linked_at", { withTimezone: true, mode: "string" }).notNull(),
 })
+
+/**
+ * La foto diaria del uso de cada subcuenta. `reading` es la lectura cruda de
+ * GHL (`UsageReading` en `src/lib/clients/usage.ts`): el estado que se muestra
+ * se deduce de ella. `status` es el que tuvo ese día y solo sirve para decir
+ * desde cuándo está así. `day` es el día de la lectura en GMT-6; leer dos
+ * veces el mismo día reemplaza la foto.
+ */
+export const locationUsageSnapshots = pgTable(
+  "location_usage_snapshots",
+  {
+    ghlLocationId: text("ghl_location_id").notNull(),
+    day: date("day", { mode: "string" }).notNull(),
+    status: text("status").$type<UsageStatus>().notNull(),
+    reading: jsonb("reading").$type<UsageReading>().notNull(),
+    readAt: timestamp("read_at", { withTimezone: true, mode: "string" }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.ghlLocationId, t.day] })],
+)
 
 /**
  * Una implementación nace de una subcuenta de GHL y de uno o más contactos

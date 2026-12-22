@@ -1,7 +1,7 @@
 import "server-only"
 
 import { unstable_cache, updateTag } from "next/cache"
-import { and, asc, desc, eq, inArray, max, ne } from "drizzle-orm"
+import { and, asc, desc, eq, gte, inArray, max, ne } from "drizzle-orm"
 
 import * as demo from "@/data/demo"
 import { db, schema } from "@/db"
@@ -49,7 +49,7 @@ import {
   collectedEntries,
   type CobranzaItem,
 } from "@/lib/stripe/cobranza"
-import { mexicoMonth, mexicoMonthRange } from "@/lib/time"
+import { mexicoDay, mexicoMonth, mexicoMonthRange } from "@/lib/time"
 import {
   mergeReplacements,
   monthlyCollectedEntries,
@@ -58,6 +58,14 @@ import {
   type MovementPoint,
 } from "@/lib/stripe/series"
 import { resolveAccount } from "@/lib/clients/account"
+import { usageReadings } from "@/data/usage"
+import {
+  classifyUsage,
+  statusSince,
+  type UsageReading,
+  type UsageStatus,
+} from "@/lib/clients/usage"
+import { isMissingTable, latestSnapshots } from "@/lib/clients/usage-sync"
 import { attribution, isLive } from "@/lib/clients/subscriptions"
 import { noteImageSrc } from "@/lib/implementations/note-images"
 import { createLimiter, mapLimit } from "@/lib/map-limit"
@@ -85,6 +93,7 @@ import type {
   PortfolioSubscription,
   SubscriptionLink,
   SubscriptionOption,
+  UsageBoard,
 } from "@/lib/types"
 
 export type {
@@ -613,6 +622,88 @@ export async function listClientRows(): Promise<ClientRow[]> {
       account: resolveAccount(c, lines),
     }
   })
+}
+
+/** Cuánto historial se mira para decir desde cuándo está así una subcuenta. */
+const USAGE_HISTORY_DAYS = 120
+
+/**
+ * El uso de cada subcuenta enlazada, con su cliente. Sale de la foto diaria
+ * de Neon (`src/lib/clients/usage-sync.ts`), nunca de GHL en vivo: leer la
+ * cartera tarda cerca de un minuto. `rows` es lo que da `listClientRows()`.
+ */
+export async function getUsageBoard(rows: ClientRow[]): Promise<UsageBoard> {
+  const [links, { options: locations }] = await Promise.all([
+    listLocationLinks(),
+    listLocationOptions(),
+  ])
+
+  type Snapshot = { ghlLocationId: string; day: string; readAt: string; reading: UsageReading }
+  let latest = new Map<string, Snapshot>()
+  const history = new Map<string, { day: string; status: UsageStatus }[]>()
+  let error: string | null = null
+  if (db) {
+    const table = schema.locationUsageSnapshots
+    try {
+      const since = mexicoDay(Date.now() - USAGE_HISTORY_DAYS * 86_400_000)
+      const [last, past] = await Promise.all([
+        latestSnapshots(),
+        db
+          .select({ id: table.ghlLocationId, day: table.day, status: table.status })
+          .from(table)
+          .where(gte(table.day, since))
+          .orderBy(desc(table.day)),
+      ])
+      latest = last
+      for (const { id, day, status } of past) {
+        history.set(id, [...(history.get(id) ?? []), { day, status }])
+      }
+    } catch (e) {
+      if (!isMissingTable(e)) throw e
+      error =
+        "Falta la tabla de uso en Neon. Corre pnpm db:push en una terminal y después Actualizar uso."
+    }
+  } else {
+    const readAt = new Date().toISOString()
+    for (const [id, reading] of Object.entries(usageReadings())) {
+      latest.set(id, { ghlLocationId: id, day: mexicoDay(), readAt, reading })
+    }
+  }
+
+  const clientById = new Map(rows.map((c) => [c.id, c]))
+  const nameById = new Map(locations.map((l) => [l.id, l.name]))
+  return {
+    error,
+    readAt: [...latest.values()].map((s) => s.readAt).sort().at(-1) ?? null,
+    rows: links.flatMap((l) => {
+      const client = clientById.get(l.clientId)
+      if (!client) return []
+      const snapshot = latest.get(l.ghlLocationId)
+      const usage = snapshot
+        ? classifyUsage(snapshot.reading, client, snapshot.day)
+        : null
+      const past = history.get(l.ghlLocationId) ?? []
+      return [
+        {
+          locationId: l.ghlLocationId,
+          locationName: nameById.get(l.ghlLocationId) ?? l.ghlLocationId,
+          clientId: client.id,
+          clientName: client.name,
+          clientSlug: client.slug,
+          clientLocations: client.locationNames.length,
+          orphaned: client.orphaned,
+          mrr: client.mrr,
+          usage,
+          // Si la regla cambió desde esa foto, su historial ya no explica el estado.
+          since: usage && past[0]?.status === usage.status ? statusSince(past) : null,
+          lastLeadAt: snapshot?.reading.lastLeadAt ?? null,
+          lastMessageAt: snapshot?.reading.lastMessageAt ?? null,
+          messages30: snapshot?.reading.messages30 ?? 0,
+          readAt: snapshot?.readAt ?? null,
+        },
+      ]
+    }),
+  }
 }
 
 export async function getClientDetail(

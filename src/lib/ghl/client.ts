@@ -140,6 +140,8 @@ export type GhlConversation = {
   lastMessageDate?: number
   lastMessageDirection?: "inbound" | "outbound"
   lastMessageType?: string
+  /** Último mensaje que mandó una persona, correos incluidos. Epoch en ms. */
+  lastManualMessageDate?: number
   /** Texto del último mensaje, recortado por GHL. */
   lastMessageBody?: string
 }
@@ -500,7 +502,12 @@ export class GhlClient {
     )
   }
 
-  searchConversations(params: { locationId?: string; contactId?: string; limit?: number }) {
+  searchConversations(params: {
+    locationId?: string
+    contactId?: string
+    limit?: number
+    sortBy?: "last_message_date" | "last_manual_message_date"
+  }) {
     return this.request<{ conversations: GhlConversation[]; total: number }>(
       "/conversations/search",
       {
@@ -508,6 +515,33 @@ export class GhlClient {
           locationId: this.locationOrThrow(params.locationId),
           contactId: params.contactId,
           limit: params.limit ?? 20,
+          sortBy: params.sortBy,
+          sort: params.sortBy ? "desc" : undefined,
+        },
+      },
+    )
+  }
+
+  /**
+   * Los mensajes de toda la subcuenta entre dos instantes ISO, del más nuevo
+   * al más viejo, con su `total`. No trae correos ni actividades.
+   */
+  exportMessages(params: {
+    locationId?: string
+    startDate: string
+    endDate?: string
+    limit?: number
+  }) {
+    return this.request<{ messages: GhlMessage[]; total: number }>(
+      "/conversations/messages/export",
+      {
+        query: {
+          locationId: this.locationOrThrow(params.locationId),
+          startDate: params.startDate,
+          endDate: params.endDate,
+          limit: params.limit ?? 10,
+          sortBy: "createdAt",
+          sortOrder: "desc",
         },
       },
     )

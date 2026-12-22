@@ -1,6 +1,7 @@
 /** Domain model for the Lezgo Suite control panel. */
 
 import type { PlanLine } from "@/lib/clients/account"
+import type { Usage } from "@/lib/clients/usage"
 import type { PendingOwner } from "@/lib/pendings/owners"
 
 /**
@@ -195,6 +196,34 @@ export type ClientRow = Client & {
   unconvertedSubs: number
   /** Membresía, periodicidad, vencimiento y servicio técnico ya resueltos. */
   account: ClientAccount
+}
+
+/** Una subcuenta en la pestaña Uso de Clientes. */
+export type UsageRow = {
+  locationId: string
+  locationName: string
+  clientId: string
+  clientName: string
+  clientSlug: string
+  /** Cuántas subcuentas tiene el cliente: el MRR es de todas juntas. */
+  clientLocations: number
+  orphaned: boolean
+  mrr: number | null
+  /** `null` si todavía no se ha leído. */
+  usage: Usage | null
+  /** Desde qué día está así; `null` si no se vio el cambio. */
+  since: string | null
+  lastLeadAt: string | null
+  lastMessageAt: string | null
+  messages30: number
+  readAt: string | null
+}
+
+export type UsageBoard = {
+  rows: UsageRow[]
+  /** La lectura más reciente de todas. */
+  readAt: string | null
+  error: string | null
 }
 
 export type SubscriptionOption = {

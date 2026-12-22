@@ -12,7 +12,11 @@ import { panelLock, SESSION_COOKIE, verifySessionToken } from "@/lib/auth/sessio
  * (`next dev`) sin contraseña se deja pasar para no estorbar.
  */
 const LEZGO_IA_WEBHOOK = "/api/lezgo-ia/entrada"
-const LEZGO_IA_CRON = ["/api/lezgo-ia/cron", "/api/lezgo-ia/cron/rapida"]
+const CRON = [
+  "/api/lezgo-ia/cron",
+  "/api/lezgo-ia/cron/rapida",
+  "/api/clientes/uso/cron",
+]
 
 export function proxy(request: NextRequest) {
   const lock = panelLock()
@@ -26,9 +30,9 @@ export function proxy(request: NextRequest) {
     return new NextResponse("Falta PANEL_PASSWORD: el panel está cerrado.", { status: 503 })
   }
 
-  // El webhook y el cron de Lezgo IA no traen sesión: los cierra su propio secreto.
+  // El webhook y los cron no traen sesión: los cierra su propio secreto.
   if (pathname === LEZGO_IA_WEBHOOK && request.method === "POST") return NextResponse.next()
-  if (LEZGO_IA_CRON.includes(pathname) && request.method === "GET") return NextResponse.next()
+  if (CRON.includes(pathname) && request.method === "GET") return NextResponse.next()
 
   const token = request.cookies.get(SESSION_COOKIE)?.value
   const signedIn = verifySessionToken(token, lock.user, lock.password)

@@ -1,17 +1,42 @@
+import Link from "next/link"
+
 import { ClientsTable } from "@/components/clients/clients-table"
 import { SyncButton } from "@/components/clients/sync-button"
+import { UsageRefreshButton } from "@/components/clients/usage-refresh-button"
+import { UsageTable } from "@/components/clients/usage-table"
 import { Instrument, PageHeader } from "@/components/panel/page-header"
 import { syncClientsIfStale } from "@/lib/clients/sync"
+import { mrrAtRisk } from "@/lib/clients/usage"
 import { money } from "@/lib/format"
+import { oauthConfigured } from "@/lib/ghl/oauth"
 import { lezgoSuiteEnabled } from "@/lib/ghl/lezgo-suite"
-import { baseCurrency, lastSyncAt, listClientRows } from "@/lib/repository"
+import {
+  baseCurrency,
+  getUsageBoard,
+  lastSyncAt,
+  listClientRows,
+} from "@/lib/repository"
 import { formatInMexico } from "@/lib/time"
+import type { ClientRow, Currency } from "@/lib/types"
+import { cn } from "@/lib/utils"
 
-import { syncClients } from "./actions"
+import { refreshUsage, syncClients } from "./actions"
 
 export const metadata = { title: "Clientes" }
 
-export default async function ClientesPage() {
+/** "Actualizar uso" corre dentro de esta ruta y lee toda la cartera de GHL. */
+export const maxDuration = 300
+
+const stamp = (at: string) =>
+  formatInMexico(at, "es-MX", { dateStyle: "short", timeStyle: "short" })
+
+export default async function ClientesPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ tab?: string }>
+}) {
+  const tab = (await searchParams).tab === "uso" ? "uso" : "cartera"
+
   // Sync silenciosa si la última tiene más de una hora. Si falla, la lista
   // sigue saliendo de Neon y el botón muestra el error al apretarlo.
   await syncClientsIfStale()
@@ -29,10 +54,7 @@ export default async function ClientesPage() {
     `${money(mrr, currency)} MRR`,
     `${unlinked} sin enlazar`,
     syncedAt
-      ? `sync ${formatInMexico(syncedAt, "es-MX", {
-          dateStyle: "short",
-          timeStyle: "short",
-        })}`
+      ? `sync ${stamp(syncedAt)}`
       : null,
   ]
     .filter(Boolean)
@@ -45,11 +67,24 @@ export default async function ClientesPage() {
         title="Clientes"
         description="Cada oportunidad ganada en Lezgo Suite, agrupada por contacto, con su subcuenta y sus suscripciones de Stripe."
         actions={
-          <SyncButton action={syncClients} disabled={!lezgoSuiteEnabled()} />
+          tab === "uso" ? (
+            <UsageRefreshButton action={refreshUsage} disabled={!oauthConfigured()} />
+          ) : (
+            <SyncButton action={syncClients} disabled={!lezgoSuiteEnabled()} />
+          )
         }
       />
 
       <div className="space-y-4 px-4 pb-12 md:px-6">
+        <nav aria-label="Vistas de clientes" className="flex gap-1 border-b border-border">
+          <TabLink href="/clientes" active={tab === "cartera"}>
+            Cartera
+          </TabLink>
+          <TabLink href="/clientes?tab=uso" active={tab === "uso"}>
+            Uso
+          </TabLink>
+        </nav>
+
         {!lezgoSuiteEnabled() && (
           <p className="rounded-lg border border-status-warn/40 bg-card px-4 py-3 text-sm">
             Falta <code>GHL_LEZGO_SUITE_TOKEN</code>. La lista muestra lo que hay
@@ -57,10 +92,78 @@ export default async function ClientesPage() {
           </p>
         )}
 
-        <Instrument label="Cartera completa" hint={hint}>
-          <ClientsTable clients={rows} currency={currency} />
-        </Instrument>
+        {tab === "uso" ? (
+          <UsageSection rows={rows} currency={currency} />
+        ) : (
+          <Instrument label="Cartera completa" hint={hint}>
+            <ClientsTable clients={rows} currency={currency} />
+          </Instrument>
+        )}
       </div>
     </div>
+  )
+}
+
+function TabLink({
+  href,
+  active,
+  children,
+}: {
+  href: string
+  active: boolean
+  children: React.ReactNode
+}) {
+  return (
+    <Link
+      href={href}
+      aria-current={active ? "page" : undefined}
+      className={cn(
+        "-mb-px rounded-t-md border-b-2 px-3 py-2 text-sm font-medium outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+        active
+          ? "border-foreground text-foreground"
+          : "border-transparent text-muted-foreground hover:text-foreground",
+      )}
+    >
+      {children}
+    </Link>
+  )
+}
+
+async function UsageSection({
+  rows,
+  currency,
+}: {
+  rows: ClientRow[]
+  currency: Currency
+}) {
+  const board = await getUsageBoard(rows)
+  const risk = mrrAtRisk(
+    board.rows.map((r) => ({ ...r, status: r.usage?.status ?? null })),
+  )
+  const hint = board.readAt
+    ? [
+        `${money(risk.mrr, currency)} MRR en riesgo`,
+        `${risk.clients} ${risk.clients === 1 ? "cliente" : "clientes"} con todas sus subcuentas en zombi o en riesgo`,
+        `lectura ${stamp(board.readAt)}`,
+      ].join(" · ")
+    : "Todavía no hay ninguna lectura"
+
+  return (
+    <>
+      {board.error && (
+        <p className="rounded-lg border border-status-warn/40 bg-card px-4 py-3 text-sm">
+          {board.error}
+        </p>
+      )}
+      <Instrument label="Uso por subcuenta" hint={hint}>
+        <UsageTable rows={board.rows} currency={currency} />
+      </Instrument>
+      <p className="text-xs text-muted-foreground">
+        Se lee de GoHighLevel cada madrugada. Un lead es un contacto nuevo; cuentan
+        solo días completos y se descartan los días que parecen una importación.
+        GoHighLevel no nos dice si un WhatsApp está desconectado: el silencio es la
+        señal.
+      </p>
+    </>
   )
 }

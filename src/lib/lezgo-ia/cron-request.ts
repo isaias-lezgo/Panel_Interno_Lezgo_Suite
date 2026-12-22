@@ -1,8 +1,8 @@
 import "server-only"
 
-import { timingSafeEqual } from "node:crypto"
-
 import { NextResponse } from "next/server"
+
+import { denyCron } from "@/lib/cron-auth"
 
 import { runAllActive } from "./run-all"
 import type { Pass } from "./schedule"
@@ -17,13 +17,8 @@ const BUDGET_MS = 230_000
  * (`/api/lezgo-ia/cron` y `/api/lezgo-ia/cron/rapida`) pasan por aquí.
  */
 export async function handleCron(request: Request, pass: Pass) {
-  const secret = process.env.CRON_SECRET
-  if (!secret) return NextResponse.json({ error: "Falta CRON_SECRET." }, { status: 503 })
-  const given = Buffer.from(request.headers.get("authorization") ?? "")
-  const expected = Buffer.from(`Bearer ${secret}`)
-  if (given.length !== expected.length || !timingSafeEqual(given, expected)) {
-    return NextResponse.json({ error: "No autorizado." }, { status: 401 })
-  }
+  const denied = denyCron(request)
+  if (denied) return denied
 
   const result = await runAllActive({ budgetMs: BUDGET_MS, pass })
   console.info("Cron de Lezgo IA", JSON.stringify(result))

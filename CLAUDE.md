@@ -77,7 +77,7 @@ src/
     clients/ implementations/ pendings/ billing/ lezgo-ia/ ai/
   lib/
     repository.ts       ÚNICA superficie de lectura de datos
-    clients/            Agrupación por contacto, auto-enlace, sync y cuenta
+    clients/            Agrupación por contacto, auto-enlace, sync, cuenta y uso
     implementations/    Plantilla de checklist y semáforo de entrega
     pendings/group.ts   Agrupa los pendientes por subcuenta
     ghl/client.ts       Cliente tipado de la API v2 de GoHighLevel
@@ -339,9 +339,9 @@ solo propone una a quien no tiene ninguna; el resto se agrega a mano en la ficha
 lo archiva (`excluded`). Un `sub_` o una subcuenta que ya tiene dueño no se
 ofrece a otro.
 
-El panel escribe poco y **a Neon (y a Blob)**. Son tres cosas: los
+El panel escribe poco y **a Neon (y a Blob)**. Son cuatro cosas: los
 enlaces (suscripción de Stripe y subcuenta), las implementaciones con su
-checklist y sus notas, y los pendientes. Las escrituras a GHL son los WhatsApp de Lezgo IA y, solo con
+checklist y sus notas, los pendientes y la foto diaria de uso. Las escrituras a GHL son los WhatsApp de Lezgo IA y, solo con
 `LEZGO_IA_WRITE_ACTIONS=1`, las tareas y los perdidos que pide un asesor.
 
 **Cuenta del cliente.** La tabla lleva cuatro columnas —membresía,
@@ -368,6 +368,32 @@ son diez y no caben juntas en un portátil.
 Cada encabezado lleva su filtro (`src/lib/clients/filters.ts`): valores a
 marcar con su conteo —que cuenta sobre lo que dejan los demás filtros— y
 rango para el MRR. Una columna escondida no filtra.
+
+**Uso de las cuentas.** La pestaña "Uso" de Clientes (`/clientes?tab=uso`)
+dice qué subcuentas están vivas, para ver venir una cancelación. Sale de una
+foto diaria en Neon (`location_usage_snapshots`, una fila por subcuenta y día)
+que toma `syncUsage()` (`src/lib/clients/usage-sync.ts`): a las 4:30 am la
+programación `uso-de-cuentas` de Vercel, por `/api/clientes/uso/cron`, o el
+botón "Actualizar uso". Leer la cartera entera tarda cerca de un minuto; por
+eso nunca se lee en vivo. Solo lee de GHL, con la app OAuth. Se guarda la
+lectura cruda y el estado se deduce al mostrar en `src/lib/clients/usage.ts`,
+en este orden: Sin acceso; En arranque (en implementación o ganado hace menos
+de 60 días: no se juzga, pero sus señales se dicen); Zombi (30 días sin leads ni
+mensajes); En riesgo (menos de 10 leads en 30 días, o 7 días sin mensajes si
+antes los había); En declive (leads −30% contra los 30 días previos, o −50% en
+la semana contra el promedio de las 4 anteriores); Muy activa (15 leads al día
+y el equipo escribió en los últimos 2 días); Estable. Verificado contra la API
+el 21 de diciembre de 2026:
+- Un lead es un contacto creado; `total` de `POST /contacts/search` con
+  `dateAdded` y `range` da el conteo exacto. Una importación infla un día
+  (1,634 contactos en uno) y fabrica una caída al mes siguiente: `findImports`
+  descarta los días de más de 50 y más de 10 veces la mediana de los otros.
+- `GET /conversations/messages/export` trae el `total` de mensajes entre dos
+  fechas, pero **no cuenta correos ni actividades**. El último mensaje de una
+  persona, correos incluidos, sale de `lastManualMessageDate`.
+- No encontramos en la API si un WhatsApp está desconectado: se infiere del
+  silencio.
+- Un fallo pasajero no guarda foto: queda la anterior.
 
 **Lezgo IA.** El producto aún no existe; la vista es una vista previa sobre
 datos reales. Con GHL y Neon, `getLezgoIaData()` toma las subcuentas de
@@ -608,7 +634,7 @@ pnpm build        # build de producción
 pnpm start        # sirve el build
 pnpm typecheck    # tsc --noEmit
 pnpm lint         # eslint
-pnpm test         # vitest, 28 archivos: Stripe y cobranza, clientes, filtros, entregas, pendientes, Lezgo IA, ritmo de GHL, hora, reintento y sesión
+pnpm test         # vitest, 29 archivos: Stripe y cobranza, clientes, filtros, uso de cuentas, entregas, pendientes, Lezgo IA, ritmo de GHL, hora, reintento y sesión
 pnpm db:push      # aplica el esquema a Neon — interactivo, necesita TTY
 pnpm db:generate  # escribe el SQL de la migración en drizzle/
 pnpm db:seed      # carga src/data/demo.ts en Neon — VACÍA las tablas primero
@@ -638,7 +664,7 @@ devuelven un error explicado en la interfaz.
 | `LEZGO_IA_TEST_CONTACT_ID` | Contacto de Lezgo Suite al que llegan todos los avisos del motor en pruebas. Vacía = simulado |
 | `LEZGO_IA_WEBHOOK_SECRET` | Secreto alterno del webhook de mensajes entrantes (`x-lezgo-ia-secret` o `?secreto=`) y el único que abre `?simular=1`. Vacía = solo entra la firma de GHL |
 | `LEZGO_IA_WRITE_ACTIONS` | Deja al asistente crear tareas y marcar perdidos: `interna` solo en la subcuenta Lezgo Suite, `1` en todas. Vacía = solo lectura |
-| `CRON_SECRET` | Secreto de las rutas del cron de Lezgo IA: lo mandan las programaciones de Vercel. Vacía = la ruta no corre nada |
+| `CRON_SECRET` | Secreto de las rutas de cron (Lezgo IA y uso de cuentas): lo mandan las programaciones de Vercel. Vacía = la ruta no corre nada |
 | `PANEL_USER` / `PANEL_PASSWORD` | Candado del panel (`/entrar` + cookie). Sin contraseña en local no pide login |
 
 ## Cuidados
@@ -655,8 +681,9 @@ devuelven un error explicado en la interfaz.
   contraseña: cambiarla cierra todas las sesiones. Sin sesión, las páginas
   redirigen a `/entrar?next=` y las APIs responden 401. La única excepción es
   el `POST` a `/api/lezgo-ia/entrada`, el webhook de GHL, que exige la firma
-  de GHL o `LEZGO_IA_WEBHOOK_SECRET`, y el `GET` a `/api/lezgo-ia/cron` y a
-  `/api/lezgo-ia/cron/rapida`, que exigen `CRON_SECRET`. En producción, sin `PANEL_PASSWORD` no
+  de GHL o `LEZGO_IA_WEBHOOK_SECRET`, y el `GET` a `/api/lezgo-ia/cron`,
+  `/api/lezgo-ia/cron/rapida` y `/api/clientes/uso/cron`, que exigen
+  `CRON_SECRET` (`src/lib/cron-auth.ts`). En producción, sin `PANEL_PASSWORD` no
   entra nadie. La protección de Vercel del proyecto es la estándar, que **no**
   cubre el dominio de producción: el candado es lo único que lo cierra. No lo
   quites ni lo relajes sin reemplazo.
