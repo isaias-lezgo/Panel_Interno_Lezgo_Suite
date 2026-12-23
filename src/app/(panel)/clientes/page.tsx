@@ -1,6 +1,7 @@
 import Link from "next/link"
 
 import { ClientsTable } from "@/components/clients/clients-table"
+import { MaintenanceView } from "@/components/clients/maintenance-view"
 import { SyncButton } from "@/components/clients/sync-button"
 import { UsageRefreshButton } from "@/components/clients/usage-refresh-button"
 import { UsageView } from "@/components/clients/usage-view"
@@ -13,19 +14,20 @@ import { oauthConfigured } from "@/lib/ghl/oauth"
 import { lezgoSuiteEnabled } from "@/lib/ghl/lezgo-suite"
 import {
   baseCurrency,
+  getMaintenanceBoard,
   getUsageBoard,
   lastSyncAt,
   listClientRows,
 } from "@/lib/repository"
-import { formatInMexico } from "@/lib/time"
+import { formatInMexico, mexicoDay } from "@/lib/time"
 import type { ClientRow, Currency } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
-import { refreshUsage, syncClients } from "./actions"
+import { refreshMaintenance, refreshUsage, syncClients } from "./actions"
 
 export const metadata = { title: "Clientes" }
 
-/** "Actualizar uso" corre dentro de esta ruta y lee toda la cartera de GHL. */
+/** "Actualizar uso" y "Actualizar mantenimiento" corren aquí y leen toda la cartera de GHL. */
 export const maxDuration = 300
 
 const stamp = (at: string) =>
@@ -34,10 +36,10 @@ const stamp = (at: string) =>
 export default async function ClientesPage({
   searchParams,
 }: {
-  searchParams: Promise<{ tab?: string; vista?: string }>
+  searchParams: Promise<{ tab?: string; vista?: string; cliente?: string }>
 }) {
-  const { tab: asked, vista } = await searchParams
-  const tab = asked === "uso" ? "uso" : "cartera"
+  const { tab: asked, vista, cliente } = await searchParams
+  const tab = asked === "uso" || asked === "mantenimiento" ? asked : "cartera"
 
   // Sync silenciosa si la última tiene más de una hora. Si falla, la lista
   // sigue saliendo de Neon y el botón muestra el error al apretarlo.
@@ -55,6 +57,13 @@ export default async function ClientesPage({
         actions={
           tab === "uso" ? (
             <UsageRefreshButton action={refreshUsage} disabled={!oauthConfigured()} />
+          ) : tab === "mantenimiento" ? (
+            <UsageRefreshButton
+              action={refreshMaintenance}
+              disabled={!oauthConfigured()}
+              label="Actualizar mantenimiento"
+              wait="Tarda unos tres minutos."
+            />
           ) : (
             <SyncButton action={syncClients} disabled={!lezgoSuiteEnabled()} />
           )
@@ -68,6 +77,9 @@ export default async function ClientesPage({
           </TabLink>
           <TabLink href="/clientes?tab=uso" active={tab === "uso"}>
             Uso
+          </TabLink>
+          <TabLink href="/clientes?tab=mantenimiento" active={tab === "mantenimiento"}>
+            Mantenimiento
           </TabLink>
         </nav>
 
@@ -84,6 +96,8 @@ export default async function ClientesPage({
             currency={currency}
             view={vista === "tabla" ? "tabla" : "tablero"}
           />
+        ) : tab === "mantenimiento" ? (
+          <MaintenanceSection rows={rows} currency={currency} client={cliente ?? null} />
         ) : (
           <PortfolioSection rows={rows} currency={currency} syncedAt={syncedAt} />
         )}
@@ -192,6 +206,51 @@ async function UsageSection({
         GoHighLevel no nos dice si un WhatsApp está desconectado: el silencio es la
         señal. Cada curva son los leads de 60 días en su propia escala: compara
         formas, no alturas.
+      </p>
+    </>
+  )
+}
+
+async function MaintenanceSection({
+  rows,
+  currency,
+  client,
+}: {
+  rows: ClientRow[]
+  currency: Currency
+  client: string | null
+}) {
+  const board = await getMaintenanceBoard(rows)
+  if (board.error) {
+    return (
+      <p className="rounded-lg border border-status-warn/40 bg-card px-4 py-3 text-sm">
+        {board.error}
+      </p>
+    )
+  }
+  const hint = board.readAt
+    ? [
+        `lectura ${stamp(board.readAt)}`,
+        board.unread > 0 &&
+          `${board.unread} ${board.unread === 1 ? "subcuenta" : "subcuentas"} sin lectura`,
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : "todavía no hay ninguna lectura"
+
+  return (
+    <>
+      <MaintenanceView
+        rows={board.rows}
+        currency={currency}
+        today={mexicoDay()}
+        hint={hint}
+        initialClient={client}
+      />
+      <p className="text-xs text-muted-foreground">
+        Se lee de GoHighLevel cada madrugada. Salen hasta 3 recomendaciones por cliente, de lo
+        más urgente a lo menos, y la siguiente tanda a los 7 días. El panel no manda nada:
+        copia el mensaje, envíalo tú y aprieta “Ya lo mandé” para medir si mejoró.
       </p>
     </>
   )

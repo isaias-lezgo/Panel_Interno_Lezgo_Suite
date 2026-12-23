@@ -6,7 +6,9 @@ import { eq } from "drizzle-orm"
 import { db, schema } from "@/db"
 import { syncClientsFromGhl, type SyncResult } from "@/lib/clients/sync"
 import { syncUsage, type UsageSyncResult } from "@/lib/clients/usage-sync"
+import type { Picked } from "@/lib/maintenance/actions"
 import { syncMaintenance } from "@/lib/maintenance/sync"
+import { saveDismissed, saveSent, undo } from "@/lib/maintenance/write"
 import {
   listChargeAccountOptions,
   listSubscriptionOptions,
@@ -42,6 +44,35 @@ export async function refreshMaintenance(): Promise<UsageSyncResult> {
   const result = await syncMaintenance({ force: true })
   refresh()
   return result
+}
+
+/** Las escrituras de Mantenimiento viven en `lib/maintenance/write.ts`. */
+const painted = (r: Result): Result => {
+  if (r.ok) refresh()
+  return r
+}
+
+/** Anota que alguien ya le mandó el mensaje al cliente. El panel no lo manda. */
+export async function markSent(
+  clientId: string,
+  batchId: string,
+  picked: Picked[],
+  message: string,
+): Promise<Result> {
+  return painted(await saveSent(clientId, batchId, picked, message))
+}
+
+/** Esconde esa señal 60 días en esa subcuenta. */
+export async function dismissFinding(
+  clientId: string,
+  batchId: string,
+  finding: Picked,
+): Promise<Result> {
+  return painted(await saveDismissed(clientId, batchId, finding))
+}
+
+export async function undoAction(clientId: string, batchId: string): Promise<Result> {
+  return painted(await undo(clientId, batchId))
 }
 
 /**

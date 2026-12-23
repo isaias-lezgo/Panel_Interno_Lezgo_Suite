@@ -99,9 +99,20 @@ export default async function ClientePage({
         description={client.notes ?? undefined}
         className="pt-4"
         actions={
-          <LinkButton href="/copiloto" variant="outline" size="sm">
-            Preguntar al copiloto
-          </LinkButton>
+          <>
+            {!client.orphaned && (
+              <LinkButton
+                href={`/clientes?tab=mantenimiento&cliente=${client.slug}`}
+                variant="outline"
+                size="sm"
+              >
+                Ver mantenimiento
+              </LinkButton>
+            )}
+            <LinkButton href="/copiloto" variant="outline" size="sm">
+              Preguntar al copiloto
+            </LinkButton>
+          </>
         }
       />
 

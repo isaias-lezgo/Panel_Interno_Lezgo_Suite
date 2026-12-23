@@ -20,9 +20,13 @@ function summary(r: UsageSyncResult) {
 export function UsageRefreshButton({
   action,
   disabled,
+  label = "Actualizar uso",
+  wait = "Tarda alrededor de un minuto.",
 }: {
   action: () => Promise<UsageSyncResult>
   disabled?: boolean
+  label?: string
+  wait?: string
 }) {
   const [pending, start] = useTransition()
   const [note, setNote] = useState<string | null>(null)
@@ -30,7 +34,7 @@ export function UsageRefreshButton({
   return (
     <div className="flex flex-wrap items-center justify-end gap-2">
       <span role="status" className="max-w-96 text-xs text-muted-foreground">
-        {pending ? "Tarda alrededor de un minuto." : note}
+        {pending ? wait : note}
       </span>
       <Button
         size="sm"
@@ -48,7 +52,7 @@ export function UsageRefreshButton({
         }
       >
         <RotateCw className={pending ? "animate-spin" : undefined} aria-hidden />
-        {pending ? "Leyendo GHL…" : "Actualizar uso"}
+        {pending ? "Leyendo GHL…" : label}
       </Button>
     </div>
   )

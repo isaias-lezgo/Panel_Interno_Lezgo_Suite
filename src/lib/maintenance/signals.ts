@@ -120,7 +120,10 @@ export type SignalContext = {
 }
 
 export type Evaluation = {
+  /** Uno por señal: el más grave. */
   findings: Finding[]
+  /** Todo lo que se dispara: un envío se compara contra su propia condición. */
+  firing: Finding[]
   /** Señales que no se pudieron juzgar, que no es lo mismo que ir bien. */
   insufficient: SignalId[]
 }
@@ -704,6 +707,7 @@ export function evaluate(r: MaintenanceStats, ctx: SignalContext): Evaluation {
   }
 
   const findings: Finding[] = []
+  const firing: Finding[] = []
   const insufficient: SignalId[] = []
   for (const id of Object.keys(SIGNALS) as SignalId[]) {
     const verdict = rules[id]?.()
@@ -713,9 +717,10 @@ export function evaluate(r: MaintenanceStats, ctx: SignalContext): Evaluation {
       continue
     }
     const found = verdict.filter((f) => f !== false)
+    firing.push(...found)
     // Una cifra por señal: la más grave y, entre iguales, la primera.
     const worst = found.find((f) => f.severity === "critical") ?? found[0]
     if (worst && (!ctx.usOnly || worst.audience === "us")) findings.push(worst)
   }
-  return { findings, insufficient }
+  return { findings, firing, insufficient }
 }

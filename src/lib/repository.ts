@@ -1,7 +1,7 @@
 import "server-only"
 
 import { unstable_cache, updateTag } from "next/cache"
-import { and, desc, eq, gte, inArray, max, ne } from "drizzle-orm"
+import { and, desc, eq, gte, inArray, isNull, max, ne, sql } from "drizzle-orm"
 
 import * as demo from "@/data/demo"
 import { db, schema } from "@/db"
@@ -21,6 +21,24 @@ import {
   lezgoSuiteEnabled,
 } from "@/lib/ghl/lezgo-suite"
 import { isLezgoStaff } from "@/lib/ghl/staff"
+import {
+  byImportance,
+  findingKey,
+  pickBatch,
+  points,
+  type FollowUp,
+  type LocatedFinding,
+} from "@/lib/maintenance/batch"
+import {
+  isDismissed,
+  signalDay,
+  type MaintenanceBoard,
+  type MaintenanceRow,
+} from "@/lib/maintenance/board"
+import { outcomeOf, type Action, type SignalDay } from "@/lib/maintenance/followup"
+import { isFresh, reviewFindings } from "@/lib/maintenance/review"
+import { evaluate, type SignalContext } from "@/lib/maintenance/signals"
+import { latestMaintenance } from "@/lib/maintenance/sync"
 import {
   applyConfig,
   defaultAccountConfig,
@@ -49,7 +67,7 @@ import {
   collectedEntries,
   type CobranzaItem,
 } from "@/lib/stripe/cobranza"
-import { mexicoDay, mexicoMonth, mexicoMonthRange } from "@/lib/time"
+import { daysBetween, mexicoDay, mexicoMonth, mexicoMonthRange } from "@/lib/time"
 import {
   mergeReplacements,
   monthlyCollectedEntries,
@@ -61,6 +79,7 @@ import { resolveAccount } from "@/lib/clients/account"
 import { usageReadings } from "@/data/usage"
 import {
   classifyUsage,
+  shiftDay,
   statusSince,
   type UsageReading,
   type UsageStatus,
@@ -699,6 +718,210 @@ export async function getUsageBoard(rows: ClientRow[]): Promise<UsageBoard> {
         },
       ]
     }),
+  }
+}
+
+/**
+ * Cuánto dura vivo un envío: 28 días para su resultado y 30 de descanso. Un
+ * descarte dura 60, así que con esto alcanza para los dos.
+ */
+const ACTION_DAYS = 62
+/** Los primeros días de un cliente no se le pide ordenar nada. */
+const RAMP_DAYS = 45
+
+/**
+ * Qué recomendarle a cada cliente. Sale de la foto diaria de Neon y de la
+ * última revisión de Claude; los hallazgos, las tandas y los resultados se
+ * deducen aquí en cada lectura. `rows` es lo que da `listClientRows()`.
+ */
+export async function getMaintenanceBoard(rows: ClientRow[]): Promise<MaintenanceBoard> {
+  const empty = { rows: [], readAt: null, unread: 0 }
+  if (!db) return { ...empty, error: "Mantenimiento necesita la base de datos y GoHighLevel." }
+  const database = db
+  const today = mexicoDay()
+  const snapshots = schema.locationMaintenanceSnapshots
+  const reviews = schema.maintenanceReviews
+  const actionsTable = schema.maintenanceActions
+
+  const load = () =>
+    Promise.all([
+      getUsageBoard(rows),
+      listImplementations(),
+      latestMaintenance(),
+      database
+        .select({
+          id: snapshots.ghlLocationId,
+          day: snapshots.day,
+          dnd: sql<number | null>`(${snapshots.reading}->>'dnd')::int`,
+        })
+        .from(snapshots)
+        .where(gte(snapshots.day, shiftDay(today, -(ACTION_DAYS + 37)))),
+      database.select().from(reviews).where(gte(reviews.day, shiftDay(today, -ACTION_DAYS))),
+      database
+        .select()
+        .from(actionsTable)
+        .where(
+          and(
+            gte(actionsTable.createdAt, `${shiftDay(today, -ACTION_DAYS)}T00:00:00Z`),
+            isNull(actionsTable.undoneAt),
+          ),
+        ),
+    ])
+  let data: Awaited<ReturnType<typeof load>>
+  try {
+    data = await load()
+  } catch (e) {
+    if (!isMissingTable(e)) throw e
+    return { ...empty, error: "Faltan las tablas de Mantenimiento en Neon." }
+  }
+  const [usage, implementations, latest, dnds, allReviews, allActions] = data
+
+  const followed = [
+    ...new Set(allActions.filter((a) => a.kind === "sent").map((a) => a.ghlLocationId)),
+  ]
+  const history = followed.length
+    ? await database
+        .select()
+        .from(snapshots)
+        .where(
+          and(
+            inArray(snapshots.ghlLocationId, followed),
+            gte(snapshots.day, shiftDay(today, -ACTION_DAYS)),
+          ),
+        )
+    : []
+
+  /** `dnd` de hace unos 30 días: la foto más cercana de esa semana. */
+  const dndBefore = (id: string, day: string) =>
+    dnds
+      .filter((d) => d.id === id && d.day <= shiftDay(day, -30) && d.day >= shiftDay(day, -37))
+      .sort((a, b) => b.day.localeCompare(a.day))
+      .find((d) => d.dnd !== null)?.dnd ?? null
+  const contextOf = (id: string, day: string, usOnly: boolean): SignalContext => ({
+    usOnly,
+    dnd30DaysAgo: dndBefore(id, day),
+    today: day,
+    implementations: implementations
+      .filter((i) => i.ghlLocationId === id)
+      .map((i) => ({
+        name: i.name,
+        stage: i.stage,
+        updatedAt: i.updatedAt,
+        doneItems: i.checklist.filter((p) => p.done).map((p) => p.label),
+      })),
+  })
+  const done = allReviews
+    .filter((r) => r.reviewedAt !== null)
+    .sort((a, b) => b.day.localeCompare(a.day))
+  const actions = allActions.map(({ ghlLocationId, clientId, ...a }) => ({
+    clientId,
+    action: { ...a, locationId: ghlLocationId } satisfies Action,
+  }))
+
+  const followUpOf = (action: Action): FollowUp => {
+    if (action.kind === "dismissed") return { action, outcome: "waiting", at: null }
+    const days: SignalDay[] = action.signal.startsWith("X")
+      ? done
+          .filter((r) => r.ghlLocationId === action.locationId)
+          .map((r) => ({
+            day: r.day,
+            judged: true,
+            finding:
+              reviewFindings(r.signals, r.sample.length, r.day).find(
+                (f) => f.condition === action.condition,
+              ) ?? null,
+          }))
+      : history.flatMap((h) =>
+          h.ghlLocationId === action.locationId && h.reading.access === "ok"
+            ? [signalDay(action, h.reading, contextOf(h.ghlLocationId, h.day, false))]
+            : [],
+        )
+    return { action, ...outcomeOf(action, days, today) }
+  }
+
+  let unread = 0
+  const board = rows.flatMap((client): MaintenanceRow[] => {
+    if (client.orphaned) return []
+    const row: MaintenanceRow = {
+      clientId: client.id,
+      clientName: client.name,
+      clientSlug: client.slug,
+      mrr: client.mrr,
+      locations: [],
+      batch: [],
+      nextAt: null,
+      paragraphs: {},
+      ours: [],
+      all: [],
+      evidence: {},
+      followUps: actions.filter((a) => a.clientId === client.id).map((a) => followUpOf(a.action)),
+    }
+    const ramp = daysBetween(client.wonAt, today) < RAMP_DAYS
+    for (const location of usage.rows.filter((u) => u.clientId === client.id)) {
+      const snapshot = latest.get(location.locationId)
+      if (!snapshot || snapshot.reading.access !== "ok") {
+        unread++
+        continue
+      }
+      const { reading } = snapshot
+      const usOnly = ramp || location.usage?.status === "zombie"
+      const { findings, insufficient } = evaluate(
+        reading,
+        contextOf(location.locationId, snapshot.day, usOnly),
+      )
+      const review = done.find(
+        (r) => r.ghlLocationId === location.locationId && isFresh(r.day, today),
+      )
+      const seen = review ? reviewFindings(review.signals, review.sample.length, review.day) : []
+      const located = [...findings, ...seen.filter((f) => !usOnly || f.audience === "us")].map(
+        (f): LocatedFinding => ({
+          ...f,
+          locationId: location.locationId,
+          locationName: location.locationName,
+        }),
+      )
+      row.all.push(...located)
+      for (const f of located) {
+        const key = findingKey(f)
+        const text = review?.paragraphs[f.condition]
+        if (text) row.paragraphs[key] = text
+        const signal = review?.signals.find((s) => s.id === f.signal)
+        if (signal) {
+          const cited = review!.sample.filter((s) => signal.conversationIds.includes(s.conversationId))
+          row.evidence[key] = {
+            contactIds: [...new Set(cited.flatMap((s) => s.contactId ?? []))],
+            note: signal.note,
+          }
+        }
+      }
+      row.locations.push({
+        id: location.locationId,
+        name: location.locationName,
+        onlyWhatsappApi: reading.messages.whatsappApi > 0 && reading.messages.otherChannels === 0,
+        partial: reading.partial,
+        insufficient,
+        summary: review?.summary ?? null,
+        reviewedDay: review?.day ?? null,
+      })
+    }
+    row.all.sort(byImportance)
+    Object.assign(row, pickBatch(row.all, row.followUps, today))
+    const mine = row.followUps.map((f) => f.action)
+    row.ours = row.all.filter((f) => f.audience === "us" && !isDismissed(f, mine, today))
+    return row.locations.length > 0 || row.followUps.length > 0 ? [row] : []
+  })
+
+  const top = (r: MaintenanceRow) => Math.max(0, ...[...r.batch, ...r.ours].map(points))
+  return {
+    rows: board.sort(
+      (a, b) =>
+        top(b) - top(a) ||
+        (b.mrr ?? 0) - (a.mrr ?? 0) ||
+        a.clientName.localeCompare(b.clientName, "es"),
+    ),
+    readAt: [...latest.values()].map((s) => s.readAt).sort().at(-1) ?? null,
+    unread,
+    error: null,
   }
 }
 

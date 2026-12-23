@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { shiftDay } from "@/lib/clients/usage"
 
+import { signalDay } from "./board"
 import type { MaintenanceStats } from "./reading"
 import { evaluate, formatValue, SIGNALS, type SignalContext, type SignalId } from "./signals"
 
@@ -197,3 +198,29 @@ it.each([
 ] as const)("formatValue %s %s", (value, format, text) =>
   expect(formatValue({ value, format })).toBe(text),
 )
+
+describe("signalDay", () => {
+  const at = (condition: string, patch: Patch) => {
+    const r = healthy()
+    patch(r)
+    const action = { signal: condition.split(".")[0] as SignalId, condition, value: 30 }
+    const { finding, judged } = signalDay(action, r, ctx)
+    return !judged ? "no se sabe" : finding ? "sigue" : "limpio"
+  }
+
+  it("una condición sigue activa aunque otra de su señal sea más grave", () => {
+    expect(at("R1.mediana", (r) => { r.messages.unanswered24h = 60; r.messages.medianReplyMin = 90 })).toBe("sigue")
+  })
+  it("un origen apagado se resuelve solo si vuelve a traer leads", () => {
+    const only = (from: number, to: number): Patch => (r) => {
+      r.contacts.byDay = days(10, (i) => ({ sources: i >= from && i < to ? { Facebook: 5 } : { Google: 5 } }))
+    }
+    expect(at("L2.Facebook", only(29, 30))).toBe("sigue")
+    expect(at("L2.Facebook", only(30, 30))).toBe("sigue")
+    expect(at("L2.Facebook", only(0, 2))).toBe("limpio")
+  })
+  it("con envíos ambiguos no se afirma que ya automatizaron", () => {
+    expect(at("C1.automatizaciones", (r) => { r.messages.outbound = { person: 5, automatic: 0, unknown: 90 } })).toBe("no se sabe")
+    expect(at("C1.automatizaciones", () => {})).toBe("limpio")
+  })
+})
