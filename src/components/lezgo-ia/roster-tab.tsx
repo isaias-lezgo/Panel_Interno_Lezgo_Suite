@@ -96,10 +96,14 @@ export function RosterTab({ data, delivery }: { data: LezgoIaData; delivery: Del
         toast.error("No se pasó el padrón", { description: r.error })
         return
       }
-      const summary = `${r.created} creados, ${r.updated} actualizados, ${r.unchanged} sin cambios`
+      const summary = `${r.created} creados, ${r.updated} actualizados, ${r.unchanged} sin cambios${r.left > 0 ? `, ${r.left} dados de baja` : ""}`
       if (r.failed.length > 0) {
         toast.error(`${r.failed.length} contactos fallaron`, {
           description: `${summary}. ${r.failed.slice(0, 3).map((f) => `${f.name}: ${f.error}`).join("; ")}`,
+        })
+      } else if (r.held > 0) {
+        toast.warning(`${r.held} bajas sin aplicar`, {
+          description: `${summary}. Son demasiadas de golpe: puede ser una falla de GoHighLevel. Revisa que esos usuarios de verdad ya no existan.`,
         })
       } else toast.success("Contactos al día en Lezgo IA", { description: summary })
     })

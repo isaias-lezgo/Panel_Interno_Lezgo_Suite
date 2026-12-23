@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest"
 
 import type { RosterMembership, RosterPerson } from "./roster"
-import { contactChanges, findContact, rosterContact } from "./roster-contact"
+import {
+  contactChanges,
+  duplicateOf,
+  findContact,
+  hasLeft,
+  leaveChanges,
+  rosterContact,
+} from "./roster-contact"
 
 const member = (subaccountName: string, role: RosterMembership["role"]): RosterMembership => ({
   subaccountId: subaccountName,
@@ -101,5 +108,32 @@ describe("findContact", () => {
 
   it("no toma el contacto de otra persona", () => {
     expect(findContact(rosterContact(person()), undefined, contacts, new Set(["c1", "c2"]))).toBeNull()
+  })
+})
+
+describe("bajas", () => {
+  it("vacía Empresa y rol, y no toca nombre, correo ni teléfono", () => {
+    expect(leaveChanges("rol")).toEqual({
+      companyName: null,
+      customFields: [{ id: "rol", field_value: "" }],
+    })
+  })
+
+  it("quien vuelve con su correo recupera su contacto con todo de nuevo", () => {
+    const old = { id: "c1", firstName: "Ana", lastName: "María López", email: "ana@casa.mx", phone: "+524421112233", companyName: "", tags: ["baja"], customFields: [] }
+    const wanted = rosterContact(person({ id: "u2" }))
+    expect(hasLeft(old)).toBe(true)
+    expect(findContact(wanted, undefined, [old], new Set())?.id).toBe("c1")
+    expect(contactChanges(wanted, old, "rol")).toEqual({
+      companyName: "Casa",
+      customFields: [{ id: "rol", field_value: "Asesor" }],
+    })
+  })
+
+  it("un duplicado solo se toma como propio si coincide el correo", () => {
+    expect(duplicateOf({ meta: { contactId: "c1", matchingField: "email" } })).toBe("c1")
+    expect(duplicateOf({ meta: { contactId: "c1", matchingField: "phone" } })).toBeNull()
+    expect(duplicateOf({ message: "otro error" })).toBeNull()
+    expect(duplicateOf(undefined)).toBeNull()
   })
 })

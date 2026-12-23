@@ -8,7 +8,7 @@ import { verifyGhlSignature } from "@/lib/ghl/webhook-signature"
 import { answerInbound } from "@/lib/lezgo-ia/reply"
 import { syncRoster } from "@/lib/lezgo-ia/sync-roster"
 import { parseUserEvent, type UserEvent } from "@/lib/lezgo-ia/user-event"
-import { isLezgoIaLocation, lezgoIaLocationTag } from "@/lib/repository"
+import { isLezgoIaLocation, isLezgoIaPerson, lezgoIaLocationTag } from "@/lib/repository"
 
 /**
  * Webhook de la app OAuth "Lezgo AI": GHL avisa aquí de cada mensaje
@@ -108,13 +108,17 @@ export async function POST(request: NextRequest) {
 const USER_SETTLE_MS = 5_000
 
 /**
- * Pone al día el contacto de una persona. Solo si es de una subcuenta que el
- * panel sigue: los avisos llegan de toda la agencia. Lo que falle aquí lo
+ * Pone al día el contacto de una persona, o lo da de baja si ya no existe.
+ * Solo si es de una subcuenta que el panel sigue o ya tenía contacto: los
+ * avisos llegan de toda la agencia. Lo que falle aquí lo
  * recoge el repaso diario (`/api/lezgo-ia/padron/cron`).
  */
 async function syncUser({ userId, locationIds }: UserEvent) {
   try {
-    const known = await Promise.all(locationIds.map(isLezgoIaLocation))
+    const known = await Promise.all([
+      ...locationIds.map(isLezgoIaLocation),
+      isLezgoIaPerson(userId),
+    ])
     if (!known.includes(true)) return
     await new Promise((resolve) => setTimeout(resolve, USER_SETTLE_MS))
     const result = await syncRoster({ userIds: [userId] })

@@ -1826,6 +1826,17 @@ export async function isLezgoIaLocation(locationId: string) {
   return links.some((l) => l.ghlLocationId === locationId)
 }
 
+/** ¿Este usuario de GHL ya tiene contacto en la subcuenta Lezgo IA? */
+export async function isLezgoIaPerson(userId: string) {
+  if (!db) return false
+  const people = schema.lezgoIaPeople
+  const rows = await db
+    .select({ id: people.ghlUserId })
+    .from(people)
+    .where(eq(people.ghlUserId, userId))
+  return rows.length > 0
+}
+
 /**
  * Lo que el asistente de Lezgo IA hizo en GoHighLevel a petición de un
  * asesor (renglones `action`), lo más reciente primero: la pestaña Bitácora.
