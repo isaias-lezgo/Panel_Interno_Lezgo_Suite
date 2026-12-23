@@ -14,6 +14,12 @@ describe("usageCost", () => {
     ).toBe(2_000)
   })
 
+  it("en Sonnet 5.6 lo leído de caché cuesta la mitad que en Sonnet 5", () => {
+    expect(
+      usageCost("anthropic/claude-sonnet-5-6", { inputTokens: 10_000, outputTokens: 0, cacheReadTokens: 10_000 }),
+    ).toBe(1_000)
+  })
+
   it("un modelo sin precio no se estima", () => {
     expect(usageCost("modelo-desconocido", { inputTokens: 1, outputTokens: 1 })).toBeNull()
   })

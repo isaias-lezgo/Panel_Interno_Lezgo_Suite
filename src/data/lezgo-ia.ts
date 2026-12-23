@@ -1152,6 +1152,8 @@ export type LezgoIaData = {
   aiSpend: { microUsd: number; calls: number; unpriced: number } | null
   /** Subcuentas enlazadas que GHL no devolvió. */
   failed: number
+  /** De esas, los nombres de las que existen y fallaron al leerse en esta carga. */
+  unread: string[]
   /** Subcuentas enlazadas que GHL tiene desactivadas: no fallan, no existen para la IA. */
   inactive: string[]
 }

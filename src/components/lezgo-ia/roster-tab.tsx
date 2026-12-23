@@ -1,10 +1,26 @@
 "use client"
 
-import { useMemo, useState } from "react"
-import { SearchIcon } from "lucide-react"
+import { useMemo, useState, useTransition } from "react"
+import { RefreshCwIcon, SearchIcon } from "lucide-react"
+import { toast } from "sonner"
+
+import { assignLine, syncRosterNow } from "@/app/(panel)/lezgo-ia/actions"
+import { LineSelect, LinesCard, type Delivery } from "@/components/lezgo-ia/lines-card"
 
 import { EmptyState, Instrument } from "@/components/panel/page-header"
 import { StatusChip } from "@/components/signal/status-chip"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog"
+import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import {
   Table,
@@ -34,10 +50,13 @@ const filters: { value: Filter; label: string; match: (p: RosterPerson) => boole
 
 /**
  * El padrón: a quién le escribiría Lezgo IA, una fila por persona aunque
- * esté en varias subcuentas. Es de solo lectura: el teléfono se corrige en
- * el usuario de GoHighLevel y el rol en la configuración de cada subcuenta.
+ * esté en varias subcuentas. El teléfono se corrige en el usuario de
+ * GoHighLevel y el rol en la configuración de cada subcuenta; aquí se elige
+ * la línea por la que le llegan sus avisos y se pasan los contactos a la
+ * subcuenta Lezgo IA. `delivery` es `null` con datos de ejemplo.
  */
-export function RosterTab({ data }: { data: LezgoIaData }) {
+export function RosterTab({ data, delivery }: { data: LezgoIaData; delivery: Delivery | null }) {
+  const [busy, start] = useTransition()
   const [query, setQuery] = useState("")
   const [filter, setFilter] = useState<Filter>("todos")
   const roster = useMemo(() => buildRoster(data.subaccounts), [data.subaccounts])
@@ -62,6 +81,39 @@ export function RosterTab({ data }: { data: LezgoIaData }) {
     )
   }, [roster, query, filter])
 
+  const linkOf = useMemo(
+    () => new Map((delivery?.links ?? []).map((l) => [l.ghlUserId, l])),
+    [delivery],
+  )
+  const withoutLine = rows.filter(
+    (p) => p.issues.length === 0 && linkOf.has(p.id) && linkOf.get(p.id)!.line === null,
+  )
+
+  const sync = () =>
+    start(async () => {
+      const r = await syncRosterNow()
+      if (!r.ok) {
+        toast.error("No se pasó el padrón", { description: r.error })
+        return
+      }
+      const summary = `${r.created} creados, ${r.updated} actualizados, ${r.unchanged} sin cambios`
+      if (r.failed.length > 0) {
+        toast.error(`${r.failed.length} contactos fallaron`, {
+          description: `${summary}. ${r.failed.slice(0, 3).map((f) => `${f.name}: ${f.error}`).join("; ")}`,
+        })
+      } else toast.success("Contactos al día en Lezgo IA", { description: summary })
+    })
+
+  const distribute = () =>
+    start(async () => {
+      const r = await assignLine({ userIds: withoutLine.map((p) => p.id), line: "auto" })
+      if (!r.ok) toast.error("No se repartieron", { description: r.error })
+      else
+        toast.success(`${r.assigned} con línea`, {
+          description: r.left > 0 ? `${r.left} no cupieron: agrega una línea o sube el cupo.` : undefined,
+        })
+    })
+
   if (roster.people.length === 0) {
     return (
       <Instrument label="Padrón">
@@ -73,13 +125,22 @@ export function RosterTab({ data }: { data: LezgoIaData }) {
   }
 
   return (
+    <div className="space-y-4">
+    {delivery && <LinesCard delivery={delivery} />}
     <Instrument
       label="Padrón"
       hint="A quién le escribe Lezgo IA: una fila por persona, con sus subcuentas y su rol en cada una"
       action={
-        <span className="num text-xs text-muted-foreground">
-          {rows.length} de {roster.totals.people}
-        </span>
+        <div className="flex items-center gap-3">
+          <span className="num text-xs text-muted-foreground">
+            {rows.length} de {roster.totals.people}
+          </span>
+          {delivery && (
+            <Button size="sm" variant="outline" onClick={sync} disabled={busy}>
+              <RefreshCwIcon aria-hidden /> {busy ? "Trabajando…" : "Actualizar contactos"}
+            </Button>
+          )}
+        </div>
       }
     >
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
@@ -116,6 +177,28 @@ export function RosterTab({ data }: { data: LezgoIaData }) {
             </button>
           ))}
         </div>
+        {delivery && delivery.lines.some((l) => l.active) && withoutLine.length > 0 && (
+          <AlertDialog>
+            <AlertDialogTrigger
+              render={<Button size="sm" variant="ghost" disabled={busy} className="ml-auto" />}
+            >
+              Repartir {withoutLine.length} sin línea
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>¿Repartir a {withoutLine.length} personas?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  Son las de la lista que ves ahora. Cada una recibe la línea activa más vacía, en
+                  orden alfabético y hasta llenar los cupos. Quien ya tiene línea la conserva.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Cancelar</AlertDialogCancel>
+                <AlertDialogAction onClick={distribute}>Repartir</AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        )}
       </div>
 
       {rows.length === 0 ? (
@@ -127,6 +210,7 @@ export function RosterTab({ data }: { data: LezgoIaData }) {
               <TableRow>
                 <TableHead className="pl-4">Persona</TableHead>
                 <TableHead>WhatsApp</TableHead>
+                {delivery && <TableHead>Línea</TableHead>}
                 <TableHead>Subcuentas y rol</TableHead>
                 <TableHead className="pr-4">Estado</TableHead>
               </TableRow>
@@ -149,6 +233,15 @@ export function RosterTab({ data }: { data: LezgoIaData }) {
                       <span className="text-muted-foreground">{p.phoneRaw ?? "—"}</span>
                     )}
                   </TableCell>
+                  {delivery && (
+                    <TableCell>
+                      <LineSelect
+                        person={p}
+                        link={linkOf.get(p.id)}
+                        lines={delivery.lines}
+                      />
+                    </TableCell>
+                  )}
                   <TableCell>
                     <ul className="space-y-0.5">
                       {p.memberships.map((m) => (
@@ -190,13 +283,16 @@ export function RosterTab({ data }: { data: LezgoIaData }) {
         el del usuario en GoHighLevel y se corrige allá; el rol se elige en la configuración de
         cada subcuenta. Un teléfono repetido son dos usuarios con el mismo número: Lezgo IA no
         sabría a cuál de los dos le contesta.
+        {delivery &&
+          " “Actualizar contactos” crea en la subcuenta Lezgo IA a quien falte, con sus subcuentas en Empresa y su rol; no manda mensajes."}
       </p>
     </Instrument>
+    </div>
   )
 }
 
 /** "+524423838926" → "+52 442 383 8926". Otros países se dejan como están. */
-function displayPhone(phone: string) {
+export function displayPhone(phone: string) {
   const mx = /^\+52(\d{3})(\d{3})(\d{4})$/.exec(phone)
   return mx ? `+52 ${mx[1]} ${mx[2]} ${mx[3]}` : phone
 }

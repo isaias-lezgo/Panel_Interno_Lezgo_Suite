@@ -370,9 +370,11 @@ solo propone una a quien no tiene ninguna; el resto se agrega a mano en la ficha
 lo archiva (`excluded`). Un `sub_` o una subcuenta que ya tiene dueño no se
 ofrece a otro.
 
-El panel escribe poco y **a Neon (y a Blob)**. Son cuatro cosas: los
+El panel escribe poco y **a Neon (y a Blob)**. Son cinco cosas: los
 enlaces (suscripción de Stripe y subcuenta), las implementaciones con su
-checklist y sus notas, los pendientes y la foto diaria de uso. Las escrituras a GHL son los WhatsApp de Lezgo IA y, solo con
+checklist y sus notas, los pendientes, la foto diaria de uso y las líneas de
+Lezgo IA. Las escrituras a GHL son los WhatsApp de Lezgo IA, los contactos del
+padrón en la subcuenta Lezgo IA y, solo con
 `LEZGO_IA_WRITE_ACTIONS=1`, las tareas y los perdidos que pide un asesor.
 
 **Cuenta del cliente.** La cartera lleva cuatro datos —membresía,
@@ -534,11 +536,36 @@ cada una y su WhatsApp (`whatsappNumber`: diez dígitos son México, se quita
 el `1` viejo de los celulares). Es de solo lectura y no guarda nada: el
 teléfono es el del usuario en GHL, que se captura en el onboarding, y
 declara a quien no se le puede escribir (sin teléfono, inválido o repetido
-entre dos usuarios). El plan, decidido el 20 de diciembre de 2026: una
-subcuenta propia "Lezgo IA" con su número por QR como único canal, un
-contacto por persona ahí, y el padrón en el panel. Falta crear esa
-subcuenta y mandar desde ella; hoy el envío sigue saliendo de Lezgo Suite
-al contacto de pruebas.
+entre dos usuarios).
+
+**Subcuenta Lezgo IA y líneas** (`Iad2Hfw4CyMJeWym1iqq`, 22 de diciembre de
+2026). El canal es una subcuenta propia con un contacto por persona del
+padrón. `syncRoster()` (`src/lib/lezgo-ia/sync-roster.ts`) los crea y los pone
+al día con la app OAuth: "Empresa" son sus subcuentas y el campo "Rol Lezgo
+IA" su papel (Gerente, Asesor o los dos). Corre con "Actualizar contactos" en
+Padrón; al guardar una configuración, solo para la gente de esa subcuenta;
+cuando GHL avisa de un usuario creado, editado o borrado (`UserCreate`,
+`UserUpdate`, `UserDelete` de la app OAuth, por `/api/lezgo-ia/entrada`), solo
+para esa persona; y a las 4:00 am con la programación `lezgo-ia-padron`
+(`/api/lezgo-ia/padron/cron`), que recoge lo que el webhook no avisó. Los
+usuarios se guardan una hora en caché: quien necesite verlos frescos expira
+`LEZGO_IA_TAG` o la etiqueta de su subcuenta. Quien entra así llega sin línea.
+**El panel manda**: lo editado a mano en esos datos del contacto se pisa. No
+borra a nadie, un teléfono repetido entra sin teléfono, y a quien está en una
+subcuenta que falló al leerse (`unread`) no se le toca Empresa ni rol. Quién es
+qué contacto vive en `lezgo_ia_people`.
+Para que no bloqueen el número, los avisos se reparten por **líneas**
+(`lezgo_ia_lines`, `src/lib/lezgo-ia/lines.ts`): cada una es un número en
+Message Hub (el N de `{WA#N}`) con su cupo. La línea de una persona es fija:
+"Repartir" nunca mueve a quien ya tiene, y si está en pausa el mensaje espera,
+no sale por otra. Sin línea no se le escribe a nadie: así se elige quién entra
+a la prueba. Las dos tablas se crearon con SQL directo, idénticas al esquema.
+El envío por línea se prende con `LEZGO_IA_DELIVERY=lineas`: el motor le
+escribe a cada destinatario **real**, a cada gerente por su cuenta, aunque
+`LEZGO_IA_TEST_CONTACT_ID` siga puesta. Sin ella todo sigue saliendo de Lezgo
+Suite al contacto de pruebas. **Sin probar con un envío real**: falta confirmar
+que el proveedor de Message Hub sea el mismo ahí
+(`LEZGO_IA_WHATSAPP_PROVIDER_ID`).
 
 **Motor de Lezgo IA** (`src/lib/lezgo-ia/engine.ts` + `run.ts`). Por ahora
 lo dispara a mano "Correr motor ahora" en la configuración de una subcuenta;
@@ -598,7 +625,9 @@ el `InboundMessage` de **todas** las subcuentas: la ruta descarta en sus
 primeras líneas lo que no sea de Lezgo Suite y del contacto de pruebas, con
 200 (un no-2xx se reintenta hasta 12 veces) y sin guardar nada. Entra con la
 firma de GHL (`X-GHL-Signature`, Ed25519; `src/lib/ghl/webhook-signature.ts`)
-o con `LEZGO_IA_WEBHOOK_SECRET`.
+o con `LEZGO_IA_WEBHOOK_SECRET`. GHL rota esa llave (la última vez, el 21 de
+diciembre de 2026): se le pide por su id, `X-GHL-Signature-Kid`, y no se
+escribe a mano salvo como respaldo.
 El motor sigue decidiendo con código cuándo avisar; el modelo solo entra
 cuando el asesor escribe. Del webhook se usa nada más el id del contacto: la
 pregunta se lee de la conversación en GHL. **Solo contesta al contacto de
@@ -645,13 +674,14 @@ con el número de pruebas: el motor avisa, el webhook de la app OAuth recibe
 la respuesta y el asistente contesta consultando el CRM. Publicado con las
 acciones prendidas solo en la subcuenta propia
 (`LEZGO_IA_WRITE_ACTIONS=interna`). Falta, y depende de decisiones del equipo:
-- **La subcuenta "Lezgo IA" con su número por QR** antes de escribirle a un
-  asesor real. Hoy sale del 442 931 5445, el del equipo: el admin de una
+- **Conectar el número en la subcuenta "Lezgo IA"** y mandar una prueba, antes
+  de escribirle a un asesor real. Hoy sale del 442 931 5445, el del equipo: el admin de una
   subcuenta suele ser también el contacto del cliente en Lezgo Suite, y el
   asistente contestaría cualquier cosa que ese cliente escriba ahí.
-- Con esa subcuenta: crear el contacto de cada persona del padrón, mandar
-  desde ahí (a cada gerente, no a "Gerente" como grupo), reconocer a quien
-  escribe por su teléfono y abrir la entrega por subcuenta.
+- **Que el asistente conteste ahí**: `/api/lezgo-ia/entrada` y
+  `answerInbound` solo atienden al contacto de pruebas en Lezgo Suite. Falta
+  reconocer a quien escribe por su contacto (`lezgo_ia_people`) y contestarle
+  por su línea. Sin eso, un asesor que responda un aviso no recibe nada.
 - Repartir el motor en paralelo antes de activar muchas subcuentas: hoy
   corren una tras otra y solo está activa la propia. Antes hace falta un
   candado por subcuenta (dos corridas encimadas repiten avisos), una cola
@@ -745,7 +775,7 @@ pnpm build        # build de producción
 pnpm start        # sirve el build
 pnpm typecheck    # tsc --noEmit
 pnpm lint         # eslint
-pnpm test         # vitest, 46 archivos: Stripe y cobranza, clientes, filtros, uso de cuentas, mantenimiento, entregas, pendientes, Lezgo IA, ritmo de GHL, hora, reintento y sesión
+pnpm test         # vitest, 49 archivos: Stripe y cobranza, clientes, filtros, uso de cuentas, mantenimiento, entregas, pendientes, Lezgo IA, ritmo de GHL, hora, reintento y sesión
 pnpm db:push      # aplica el esquema a Neon — interactivo, necesita TTY
 pnpm db:generate  # escribe el SQL de la migración en drizzle/
 pnpm db:seed      # carga src/data/demo.ts en Neon — VACÍA las tablas primero
@@ -773,6 +803,8 @@ devuelven un error explicado en la interfaz.
 | `STRIPE_FX_USD_MXN` | Tipo de cambio USD→MXN para normalizar los KPI |
 | `BLOB_READ_WRITE_TOKEN` | Blob privado de las imágenes de las notas. Lo pone Vercel al conectar el store |
 | `LEZGO_IA_TEST_CONTACT_ID` | Contacto de Lezgo Suite al que llegan todos los avisos del motor en pruebas. Vacía = simulado |
+| `LEZGO_IA_DELIVERY` | `lineas` = los avisos van a cada persona **real** por su línea, desde la subcuenta Lezgo IA. Vacía = al contacto de pruebas |
+| `GHL_LEZGO_IA_LOCATION_ID` / `LEZGO_IA_WHATSAPP_PROVIDER_ID` | Subcuenta Lezgo IA y su proveedor de Message Hub. Vacías = los del código |
 | `LEZGO_IA_WEBHOOK_SECRET` | Secreto alterno del webhook de mensajes entrantes (`x-lezgo-ia-secret` o `?secreto=`) y el único que abre `?simular=1`. Vacía = solo entra la firma de GHL |
 | `LEZGO_IA_WRITE_ACTIONS` | Deja al asistente crear tareas y marcar perdidos: `interna` solo en la subcuenta Lezgo Suite, `1` en todas. Vacía = solo lectura |
 | `CRON_SECRET` | Secreto de las rutas de cron (Lezgo IA y uso de cuentas): lo mandan las programaciones de Vercel. Vacía = la ruta no corre nada |
@@ -794,8 +826,8 @@ devuelven un error explicado en la interfaz.
   redirigen a `/entrar?next=` y las APIs responden 401. La única excepción es
   el `POST` a `/api/lezgo-ia/entrada`, el webhook de GHL, que exige la firma
   de GHL o `LEZGO_IA_WEBHOOK_SECRET`, y el `GET` a `/api/lezgo-ia/cron`,
-  `/api/lezgo-ia/cron/rapida`, `/api/clientes/uso/cron` y
-  `/api/clientes/mantenimiento/cron`, que exigen
+  `/api/lezgo-ia/cron/rapida`, `/api/lezgo-ia/padron/cron`,
+  `/api/clientes/uso/cron` y `/api/clientes/mantenimiento/cron`, que exigen
   `CRON_SECRET` (`src/lib/cron-auth.ts`), y `/api/mcp`, que exige
   `PANEL_MCP_TOKEN` (`src/lib/mcp/auth.ts`). En producción, sin `PANEL_PASSWORD` no
   entra nadie. La protección de Vercel del proyecto es la estándar, que **no**

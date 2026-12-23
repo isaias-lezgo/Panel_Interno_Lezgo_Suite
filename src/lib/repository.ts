@@ -5,6 +5,7 @@ import { and, desc, eq, gte, inArray, isNotNull, isNull, max, ne, sql } from "dr
 
 import * as demo from "@/data/demo"
 import { db, schema } from "@/db"
+import type { Line, PersonLink } from "@/lib/lezgo-ia/lines"
 import * as lezgoIaDemo from "@/data/lezgo-ia"
 import { actions as lezgoIaDemoActions } from "@/data/lezgo-ia-ops"
 import {
@@ -1445,6 +1446,10 @@ export async function getPortfolioSummary() {
 const subaccountSlot = createLimiter(6)
 const ADVISORS_AT_ONCE = 4
 
+/** Etiquetas de la caché de Lezgo IA: toda, o la de una sola subcuenta. */
+export const LEZGO_IA_TAG = "lezgo-ia"
+export const lezgoIaLocationTag = (locationId: string) => `lezgo-ia-${locationId}`
+
 /**
  * Solo lo que usa la subcuenta: esto viaja en los argumentos de la caché, y
  * `unstable_cache` los escribe en el log cuando una revalidación falla.
@@ -1455,7 +1460,7 @@ const cachedLezgoIaLocations = unstable_cache(
       companyId ? [{ id, companyId, name, city, timezone }] : [],
     ),
   ["lezgo-ia-locations"],
-  { revalidate: 3600, tags: ["ghl-locations", "lezgo-ia"] },
+  { revalidate: 3600, tags: ["ghl-locations", LEZGO_IA_TAG] },
 )
 
 type LezgoIaLink = {
@@ -1469,11 +1474,15 @@ type LezgoIaLink = {
  * una entrada, la conserva. La llave no ve `readLezgoIaSubaccount`: si cambia
  * lo que devuelve, sube el `-v1`.
  */
-const cachedLezgoIaSubaccount = unstable_cache(
-  (link: LezgoIaLink) => subaccountSlot(() => readLezgoIaSubaccount(link)),
-  ["lezgo-ia-subaccount-v2"],
-  { revalidate: 3600, tags: ["ghl-locations", "lezgo-ia"] },
-)
+const cachedLezgoIaSubaccount = (link: LezgoIaLink) =>
+  unstable_cache(
+    (l: LezgoIaLink) => subaccountSlot(() => readLezgoIaSubaccount(l)),
+    ["lezgo-ia-subaccount-v2"],
+    {
+      revalidate: 3600,
+      tags: ["ghl-locations", LEZGO_IA_TAG, lezgoIaLocationTag(link.location.id)],
+    },
+  )(link)
 
 async function readLezgoIaSubaccount({ location, clientName }: LezgoIaLink) {
   // En la subcuenta propia el equipo Lezgo no es "staff de paso": son sus asesores.
@@ -1559,6 +1568,7 @@ export async function getLezgoIaData(): Promise<lezgoIaDemo.LezgoIaData> {
     actions: lezgoIaDemoActions,
     aiSpend: null,
     failed: 0,
+    unread: [],
     inactive: [],
   }
   if (!ghl.isConfigured || !db) return demoData
@@ -1593,11 +1603,12 @@ export async function getLezgoIaData(): Promise<lezgoIaDemo.LezgoIaData> {
           })
         } catch (error) {
           console.error(`GHL no devolvió ${link.ghlLocationId}`, error)
-          return null
+          return { kind: "unread" as const, name: location.name.trim() }
         }
       }),
     )
-    const failed = reads.filter((r) => r === null).length
+    const failed = reads.filter((r) => r === null || r.kind === "unread").length
+    const unread = reads.flatMap((r) => (r?.kind === "unread" ? [r.name] : []))
     const inactive = reads
       .flatMap((r) => (r?.kind === "inactive" ? [r.name] : []))
       .sort((a, b) => a.localeCompare(b, "es"))
@@ -1627,6 +1638,7 @@ export async function getLezgoIaData(): Promise<lezgoIaDemo.LezgoIaData> {
       actions,
       aiSpend,
       failed,
+      unread,
       inactive,
     }
   } catch (error) {
@@ -1768,6 +1780,27 @@ export async function getLezgoIaLastRuns(pass: "quick" | "full") {
     )
     .groupBy(schema.lezgoIaNotifications.ghlLocationId)
   return new Map(rows.flatMap((r) => (r.at ? [[r.ghlLocationId, r.at] as const] : [])))
+}
+
+/** Las líneas de WhatsApp de Lezgo IA y quién sale por cada una. `null` sin base de datos. */
+export async function getLezgoIaDelivery(): Promise<{ lines: Line[]; links: PersonLink[] } | null> {
+  if (!db) return null
+  const { lezgoIaLines: lines, lezgoIaPeople: people } = schema
+  const [lineRows, links] = await Promise.all([
+    db
+      .select({
+        instance: lines.instance,
+        phone: lines.phone,
+        capacity: lines.capacity,
+        active: lines.active,
+      })
+      .from(lines)
+      .orderBy(lines.instance),
+    db
+      .select({ ghlUserId: people.ghlUserId, contactId: people.contactId, line: people.line })
+      .from(people),
+  ])
+  return { lines: lineRows, links }
 }
 
 /**

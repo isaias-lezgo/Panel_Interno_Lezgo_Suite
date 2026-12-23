@@ -15,6 +15,7 @@ const LEZGO_IA_WEBHOOK = "/api/lezgo-ia/entrada"
 const CRON = [
   "/api/lezgo-ia/cron",
   "/api/lezgo-ia/cron/rapida",
+  "/api/lezgo-ia/padron/cron",
   "/api/clientes/uso/cron",
   "/api/clientes/mantenimiento/cron",
 ]

@@ -1,15 +1,21 @@
 import { timingSafeEqual } from "node:crypto"
 
+import { revalidateTag } from "next/cache"
 import { after, NextResponse, type NextRequest } from "next/server"
 
 import { LEZGO_SUITE_LOCATION_ID } from "@/lib/ghl/lezgo-suite"
 import { verifyGhlSignature } from "@/lib/ghl/webhook-signature"
 import { answerInbound } from "@/lib/lezgo-ia/reply"
+import { syncRoster } from "@/lib/lezgo-ia/sync-roster"
+import { parseUserEvent, type UserEvent } from "@/lib/lezgo-ia/user-event"
+import { isLezgoIaLocation, lezgoIaLocationTag } from "@/lib/repository"
 
 /**
  * Webhook de la app OAuth "Lezgo AI": GHL avisa aquí de cada mensaje
  * entrante y, si es un asesor contestando un aviso, el asistente de Lezgo IA
- * responde.
+ * responde. También llegan aquí los avisos de usuario creado, editado o
+ * borrado (`user-event.ts`), que ponen al día su contacto en la subcuenta
+ * Lezgo IA.
  *
  * Es la única ruta del panel fuera del candado (`src/proxy.ts`): GHL no
  * tiene sesión. Entra quien traiga una de dos cosas:
@@ -19,7 +25,7 @@ import { answerInbound } from "@/lib/lezgo-ia/reply"
  *
  * **La app está instalada en toda la agencia**, así que aquí cae el mensaje
  * entrante de cada subcuenta de cada cliente. Casi todo se descarta en las
- * primeras líneas, sin leer GHL ni Neon: solo pasa un `InboundMessage` de la
+ * primeras líneas, sin leer GHL ni Neon: de los mensajes, solo pasa el de la
  * subcuenta Lezgo Suite que venga del contacto de pruebas. Lo descartado
  * responde 200 —un no-2xx haría que GHL lo reintente hasta 12 veces— y no
  * se guarda ni se imprime.
@@ -40,12 +46,25 @@ export async function POST(request: NextRequest) {
   const secret = process.env.LEZGO_IA_WEBHOOK_SECRET
   const given = request.headers.get("x-lezgo-ia-secret") ?? url.searchParams.get("secreto") ?? ""
   const bySecret = Boolean(secret) && sameSecret(given, secret!)
-  const bySignature = verifyGhlSignature(raw, request.headers.get("x-ghl-signature"))
+  const bySignature = await verifyGhlSignature(
+    raw,
+    request.headers.get("x-ghl-signature"),
+    request.headers.get("x-ghl-signature-kid"),
+  )
   if (!bySecret && !bySignature) {
     return NextResponse.json({ error: "Sin firma de GHL ni secreto válido." }, { status: 401 })
   }
 
   const body = parse(raw)
+
+  const user = parseUserEvent(body)
+  if (user) {
+    // Se olvida lo guardado de sus subcuentas para que la lectura ya lo traiga.
+    for (const id of user.locationIds) revalidateTag(lezgoIaLocationTag(id), { expire: 0 })
+    after(() => syncUser(user))
+    return NextResponse.json({ ok: true })
+  }
+
   const contactId = body?.contactId ?? body?.contact_id
   if (typeof contactId !== "string" || !/^[\w-]{1,64}$/.test(contactId)) {
     return NextResponse.json({ ok: true, ignored: "Sin contacto." })
@@ -83,6 +102,26 @@ export async function POST(request: NextRequest) {
     }
   })
   return NextResponse.json({ ok: true })
+}
+
+/** Lo que tarda un usuario recién creado en salir en la búsqueda de GHL, con margen. */
+const USER_SETTLE_MS = 5_000
+
+/**
+ * Pone al día el contacto de una persona. Solo si es de una subcuenta que el
+ * panel sigue: los avisos llegan de toda la agencia. Lo que falle aquí lo
+ * recoge el repaso diario (`/api/lezgo-ia/padron/cron`).
+ */
+async function syncUser({ userId, locationIds }: UserEvent) {
+  try {
+    const known = await Promise.all(locationIds.map(isLezgoIaLocation))
+    if (!known.includes(true)) return
+    await new Promise((resolve) => setTimeout(resolve, USER_SETTLE_MS))
+    const result = await syncRoster({ userIds: [userId] })
+    console.info(`Lezgo IA: aviso del usuario ${userId}`, JSON.stringify(result))
+  } catch (error) {
+    console.error(`Lezgo IA no puso al día al usuario ${userId}`, error)
+  }
 }
 
 function parse(raw: string): Record<string, unknown> | null {

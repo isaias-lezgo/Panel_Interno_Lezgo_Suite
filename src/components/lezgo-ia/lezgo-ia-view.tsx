@@ -7,6 +7,7 @@ import { ActionsTab } from "@/components/lezgo-ia/actions-tab"
 import { ConfigTab } from "@/components/lezgo-ia/config-tab"
 import { MessagesTab } from "@/components/lezgo-ia/messages-tab"
 import { OverviewTab } from "@/components/lezgo-ia/overview-tab"
+import type { Delivery } from "@/components/lezgo-ia/lines-card"
 import { RosterTab } from "@/components/lezgo-ia/roster-tab"
 import type { LezgoIaTab } from "@/components/lezgo-ia/tabs"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -51,10 +52,13 @@ export function LezgoIaView({
   initialTab,
   initialAccount,
   data,
+  delivery,
 }: {
   initialTab: Tab
   initialAccount?: string
   data: LezgoIaData
+  /** Líneas y contactos de la subcuenta Lezgo IA; `null` con datos de ejemplo. */
+  delivery: Delivery | null
 }) {
   const [tab, setTab] = useState<Tab>(initialTab)
   const { subaccounts, threads } = data
@@ -134,7 +138,7 @@ export function LezgoIaView({
           <ConfigTab data={data} initialAccount={initialAccount} />
         </TabsContent>
         <TabsContent value="padron" className="pt-3">
-          <RosterTab data={data} />
+          <RosterTab data={data} delivery={delivery} />
         </TabsContent>
         <TabsContent value="mensajes" className="pt-3">
           <MessagesTab data={data} />
