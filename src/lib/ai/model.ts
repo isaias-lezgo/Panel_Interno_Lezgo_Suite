@@ -7,7 +7,7 @@ import { anthropic } from "@ai-sdk/anthropic"
  * puede cambiar sin tocar código con COPILOT_MODEL en .env.local.
  */
 export const COPILOT_MODEL =
-  process.env.COPILOT_MODEL ?? "anthropic/claude-sonnet-5"
+  process.env.COPILOT_MODEL ?? "anthropic/claude-sonnet-5-6"
 
 /**
  * Dos caminos hacia el modelo:
