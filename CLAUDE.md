@@ -78,6 +78,7 @@ src/
   lib/
     repository.ts       ÚNICA superficie de lectura de datos
     clients/            Agrupación por contacto, auto-enlace, sync, cuenta y uso
+    maintenance/        Lectura diaria, señales, tandas y revisión de Claude
     implementations/    Plantilla de checklist y semáforo de entrega
     pendings/columns.ts Reparte los pendientes en columnas
     ghl/client.ts       Cliente tipado de la API v2 de GoHighLevel
@@ -320,7 +321,7 @@ cuentas, implementaciones con su checklist y sus notas, cobranza de un mes,
 serie de ingresos, subcuentas y pendientes. Escribe (`writes.ts`), solo a Neon y
 sin borrar nada: crear, cerrar, reabrir o mover un pendiente; cambiar la
 etapa o la fecha de una implementación, marcar o agregar puntos del checklist y
-dejar una nota de texto. Esas escrituras viven en `src/lib/pendings/write.ts` y
+dejar una nota de texto; y la revisión de Mantenimiento (`maintenance.ts`). Esas escrituras viven en `src/lib/pendings/write.ts` y
 `src/lib/implementations/write.ts`, que también usan las Server Actions: ahí
 `refresh()` no existe, lo llama la acción. Los importes salen en pesos o
 dólares, no en centavos (`answer.ts`). **Si agregas una herramienta que borra,
@@ -447,8 +448,8 @@ tenían 3 facturas o menos (22 de diciembre de 2026). Verificado contra la API e
 - `GET /conversations/messages/export` trae el `total` de mensajes entre dos
   fechas, pero **no cuenta correos ni actividades**. El último mensaje de una
   persona, correos incluidos, sale de `lastManualMessageDate`.
-- No encontramos en la API si un WhatsApp está desconectado: se infiere del
-  silencio.
+- Ningún endpoint dice si un WhatsApp está desconectado. Aquí se infiere del
+  silencio; Mantenimiento lo lee del motivo de los mensajes que fallan.
 - Un fallo pasajero no guarda foto: queda la anterior.
 
 La pestaña abre en un tablero por urgencia (`usage-board.tsx`): Actúa ya (zombi
@@ -458,6 +459,40 @@ plegados abajo. Nada se arrastra: el estado lo dan los datos. Cada curva va en
 su propia escala y sin importaciones. `?vista=tabla` abre la tabla.
 La barra de salud dice el MRR de cada grupo al pasar el puntero (`mrrByGroup`):
 cada cliente suma una vez, en el grupo de su subcuenta más sana.
+
+**Mantenimiento de las cuentas.** La pestaña "Mantenimiento"
+(`/clientes?tab=mantenimiento`, `src/lib/maintenance/`) dice qué está usando mal
+cada cliente y deja listo el mensaje para mandárselo. El equipo lo copia y lo
+manda: **nada sale solo y nada se escribe en GHL**. Son 29 señales
+(`signals.ts`): 24 las mide el código y 5 (`X1`–`X5`) las encuentra Claude
+leyendo pláticas. El diseño, con umbrales y porqués, está en
+`docs/superpowers/specs/2026-12-22-mantenimiento-design.md`.
+- **Lectura** (`sync.ts`): `mantenimiento-de-cuentas` de Vercel llama a
+  `/api/clientes/mantenimiento/cron` a las 5:00, 5:10 y 5:20 am; cada llamada
+  lee solo las subcuentas sin foto de hoy, porque la cartera no siempre cabe en
+  una. `location_maintenance_snapshots` guarda conteos y medianas, **nunca el
+  texto de un mensaje ni datos de un lead**; los hallazgos se deducen al mostrar.
+- **Tandas** (`batch.ts`): un mensaje lleva los 3 hallazgos con más puntos y la
+  siguiente tanda se abre a los 7 días. "Ya lo mandé" y "Descartar" viven en
+  `maintenance_actions`; `followup.ts` compara después y dice si mejoró. Lo que
+  es nuestro (WhatsApp desconectado, sin saldo, automatización mal armada) va en
+  "Nos toca a nosotros" y no se le escribe al cliente.
+- **En arranque y zombis** solo muestran lo que nos toca a nosotros.
+- **Revisión de Claude** (`review-store.ts`): una tarea en la nube a las 6:00 am
+  usa `maintenance_queue`, `maintenance_account` y `save_maintenance_review` del
+  MCP; su instrucción está en `docs/mantenimiento-tarea.md`. La muestra va de GHL
+  a Claude sin guardarse y sin teléfonos, correos, enlaces ni nombres conocidos
+  (`redact` en `sample.ts`; uno escrito a media frase puede escaparse). El código
+  hace cumplir lo demás: solo se citan pláticas entregadas, el conteo lo hace el
+  panel y un párrafo con dígitos se rechaza (`{cifra}` se llena al mostrar).
+- Lo que aprendimos de la API el 22 de diciembre de 2026: `source` del mensaje
+  distingue `workflow`, `ai`, `campaign` y `bulk_actions`, pero `app` sin
+  `userId` es ambiguo (celular ligado o bot externo). `messages/export` acepta
+  `limit=500` y pagina con cursor. Un mensaje fallido trae en `error` el motivo:
+  de ahí se sabe que un WhatsApp está desconectado o sin saldo. `/workflows/`
+  responde 401 con la app. Con muchas lecturas seguidas GHL contesta 429 desde su
+  buscador: esa subcuenta no guarda foto y la siguiente llamada la reintenta.
+- Las tres tablas se crearon con `drizzle/mantenimiento.sql`, idénticas al esquema.
 
 **Lezgo IA.** El producto aún no existe; la vista es una vista previa sobre
 datos reales. Con GHL y Neon, `getLezgoIaData()` toma las subcuentas de
@@ -698,7 +733,7 @@ pnpm build        # build de producción
 pnpm start        # sirve el build
 pnpm typecheck    # tsc --noEmit
 pnpm lint         # eslint
-pnpm test         # vitest, 36 archivos: Stripe y cobranza, clientes, filtros, uso de cuentas, entregas, pendientes, Lezgo IA, ritmo de GHL, hora, reintento y sesión
+pnpm test         # vitest, 46 archivos: Stripe y cobranza, clientes, filtros, uso de cuentas, mantenimiento, entregas, pendientes, Lezgo IA, ritmo de GHL, hora, reintento y sesión
 pnpm db:push      # aplica el esquema a Neon — interactivo, necesita TTY
 pnpm db:generate  # escribe el SQL de la migración en drizzle/
 pnpm db:seed      # carga src/data/demo.ts en Neon — VACÍA las tablas primero
@@ -747,7 +782,8 @@ devuelven un error explicado en la interfaz.
   redirigen a `/entrar?next=` y las APIs responden 401. La única excepción es
   el `POST` a `/api/lezgo-ia/entrada`, el webhook de GHL, que exige la firma
   de GHL o `LEZGO_IA_WEBHOOK_SECRET`, y el `GET` a `/api/lezgo-ia/cron`,
-  `/api/lezgo-ia/cron/rapida` y `/api/clientes/uso/cron`, que exigen
+  `/api/lezgo-ia/cron/rapida`, `/api/clientes/uso/cron` y
+  `/api/clientes/mantenimiento/cron`, que exigen
   `CRON_SECRET` (`src/lib/cron-auth.ts`), y `/api/mcp`, que exige
   `PANEL_MCP_TOKEN` (`src/lib/mcp/auth.ts`). En producción, sin `PANEL_PASSWORD` no
   entra nadie. La protección de Vercel del proyecto es la estándar, que **no**

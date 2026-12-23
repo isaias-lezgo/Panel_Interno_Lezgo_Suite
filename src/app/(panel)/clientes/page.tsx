@@ -203,8 +203,8 @@ async function UsageSection({
         Leads y mensajes se leen de GoHighLevel cada madrugada; los pagos, de Stripe.
         Un vencido no suma al MRR en riesgo, porque hoy no se cobra. Un lead es un contacto nuevo; cuentan
         solo días completos y se descartan los días que parecen una importación.
-        GoHighLevel no nos dice si un WhatsApp está desconectado: el silencio es la
-        señal. Cada curva son los leads de 60 días en su propia escala: compara
+        Si un WhatsApp está desconectado solo se sabe cuando algo no sale: eso lo
+        dice Mantenimiento; aquí la señal es el silencio. Cada curva son los leads de 60 días en su propia escala: compara
         formas, no alturas.
       </p>
     </>
