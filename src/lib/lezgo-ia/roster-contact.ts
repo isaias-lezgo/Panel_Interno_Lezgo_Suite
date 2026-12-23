@@ -85,3 +85,32 @@ export function findContact(
     null
   )
 }
+
+/** La etiqueta del contacto de quien ya no existe como usuario en GHL. */
+export const LEFT_TAG = "baja"
+/** Más bajas que estas en un repaso se toman por una falla de GHL, no por bajas. */
+export const MAX_LEAVES = 10
+
+/**
+ * Lo que hay que mandarle a GHL para dejar un contacto como baja. Conserva
+ * nombre, correo, teléfono y conversación: si la persona vuelve con el mismo
+ * correo, es el mismo contacto.
+ */
+export function leaveChanges(roleFieldId: string) {
+  // Con "" GHL responde bien y deja la Empresa como estaba; con null la vacía.
+  return { companyName: null, customFields: [{ id: roleFieldId, field_value: "" }] }
+}
+
+export const hasLeft = (contact: GhlContact) =>
+  (contact.tags ?? []).some((tag) => tag.toLowerCase() === LEFT_TAG)
+
+/**
+ * El contacto que GHL dice que ya existía al rechazar uno por duplicado. Solo
+ * si coincide el correo: el teléfono puede ser el de otra persona.
+ */
+export function duplicateOf(body: unknown): string | null {
+  const meta = (body as { meta?: { contactId?: unknown; matchingField?: unknown } } | null)?.meta
+  return meta?.matchingField === "email" && typeof meta.contactId === "string"
+    ? meta.contactId
+    : null
+}

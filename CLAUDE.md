@@ -551,7 +551,14 @@ para esa persona; y a las 4:00 am con la programación `lezgo-ia-padron`
 usuarios se guardan una hora en caché: quien necesite verlos frescos expira
 `LEZGO_IA_TAG` o la etiqueta de su subcuenta. Quien entra así llega sin línea.
 **El panel manda**: lo editado a mano en esos datos del contacto se pisa. No
-borra a nadie, un teléfono repetido entra sin teléfono, y a quien está en una
+borra contactos. A quien ya no existe como usuario en GHL (404, por el aviso
+`UserDelete` o en el repaso) le pone la etiqueta `baja`, le vacía Empresa y rol
+y le quita el enlace, con lo que libera su línea; la conversación se queda. Si
+vuelve con el mismo correo recupera su contacto, sin línea. Más de 10 bajas en
+un repaso no se aplican (`held`): se toman por una falla de GHL. Quien existe
+pero ya no está en ninguna subcuenta seguida se queda como estaba. GHL avisa
+dos veces de una misma alta; el rechazo por duplicado se toma como hecho. Un
+teléfono repetido entra sin teléfono, y a quien está en una
 subcuenta que falló al leerse (`unread`) no se le toca Empresa ni rol. Quién es
 qué contacto vive en `lezgo_ia_people`.
 Para que no bloqueen el número, los avisos se reparten por **líneas**

@@ -326,6 +326,13 @@ export class GhlClient {
     })
   }
 
+  removeContactTags(contactId: string, tags: string[]) {
+    return this.request<{ tags: string[] }>(`/contacts/${contactId}/tags`, {
+      method: "DELETE",
+      body: { tags },
+    })
+  }
+
   /* ----------------------------------------------------------- opportunities */
 
   /**
@@ -483,6 +490,11 @@ export class GhlClient {
   }
 
   /* ------------------------------------------------------------------- users */
+
+  /** Un usuario por su id. 404 = ya no existe en ninguna subcuenta. */
+  getUser(userId: string) {
+    return this.request<GhlUser>(`/users/${userId}`)
+  }
 
   /**
    * Usuarios de una subcuenta. Con token de agencia `GET /users/?locationId=`
