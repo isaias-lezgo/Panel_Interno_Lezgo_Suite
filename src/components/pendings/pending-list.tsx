@@ -1,40 +1,7 @@
 "use client"
 
-import {
-  useId,
-  useMemo,
-  useOptimistic,
-  useRef,
-  useState,
-  useTransition,
-} from "react"
-import {
-  closestCenter,
-  DndContext,
-  KeyboardSensor,
-  PointerSensor,
-  useSensor,
-  useSensors,
-  type Announcements,
-  type DragEndEvent,
-  type Modifier,
-} from "@dnd-kit/core"
-import {
-  SortableContext,
-  sortableKeyboardCoordinates,
-  useSortable,
-  verticalListSortingStrategy,
-} from "@dnd-kit/sortable"
-import { CSS } from "@dnd-kit/utilities"
-import {
-  ChevronDownIcon,
-  ChevronsDownUpIcon,
-  ChevronsUpDownIcon,
-  ClockIcon,
-  GripVerticalIcon,
-  PlusIcon,
-  Trash2Icon,
-} from "lucide-react"
+import { useMemo, useOptimistic, useState, useTransition } from "react"
+import { ChevronsDownUpIcon, ChevronsUpDownIcon } from "lucide-react"
 
 import {
   createPending,
@@ -43,28 +10,29 @@ import {
   setPendingNotUrgent,
   togglePending,
 } from "@/app/(panel)/pendientes/actions"
-import { LinkPicker } from "@/components/clients/link-picker"
-import { EmptyState, Instrument } from "@/components/panel/page-header"
-import { StatusChip } from "@/components/signal/status-chip"
+import { EmptyState } from "@/components/panel/page-header"
+import type { RowActions } from "@/components/pendings/column"
+import { NewPending } from "@/components/pendings/new-pending"
+import { PersonBoard } from "@/components/pendings/person-board"
+import { LoadPanel, SummaryTiles } from "@/components/pendings/summary"
+import { TeamBoard } from "@/components/pendings/team-board"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
-import { Input } from "@/components/ui/input"
-import { Switch } from "@/components/ui/switch"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
   COLLAPSED_COOKIE,
   collapseKey,
   serializeCollapsed,
 } from "@/lib/pendings/collapsed"
-import { groupPendings, moveGroup, SIN_SUBCUENTA } from "@/lib/pendings/group"
+import { accountLoad, boardColumns } from "@/lib/pendings/columns"
+import { groupPendings, moveGroup } from "@/lib/pendings/group"
 import {
-  isPendingOwner,
   OWNER_COOKIE,
   ownerName,
   PENDING_OWNERS,
   type PendingOwner,
 } from "@/lib/pendings/owners"
-import type { LocationOption, Pending, PendingGroup } from "@/lib/types"
+import { serializeView, type PendingView } from "@/lib/pendings/view"
+import type { LocationOption, Pending } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
 type Done = { ok: true } | { ok: false; error: string }
@@ -119,68 +87,72 @@ const reorder = (current: Order, next: { owner: PendingOwner; ids: string[] }) =
   [next.owner]: next.ids,
 })
 
-/** El arrastre solo se mueve en vertical. */
-const verticalOnly: Modifier = ({ transform }) => ({ ...transform, x: 0 })
-
-/** Un año: la pestaña se recuerda hasta que alguien abra otra. */
-const rememberOwner = (owner: PendingOwner) => {
-  document.cookie = `${OWNER_COOKIE}=${owner}; path=/; max-age=31536000; samesite=lax`
+/** Un año: el filtro se recuerda hasta que alguien elija otro. */
+const rememberView = (view: PendingView) => {
+  document.cookie = `${OWNER_COOKIE}=${serializeView(view)}; path=/; max-age=31536000; samesite=lax`
 }
 
-/** Igual que la pestaña: un año, y el servidor la lee para no parpadear. */
+/** Igual que el filtro: un año, y el servidor la lee para no parpadear. */
 const rememberCollapsed = (keys: Iterable<string>) => {
   document.cookie = `${COLLAPSED_COOKIE}=${serializeCollapsed(keys)}; path=/; max-age=31536000; samesite=lax`
 }
 
-const cuenta = (n: number, uno: string, varios: string) =>
-  `${n} ${n === 1 ? uno : varios}`
-
 /**
- * Los pendientes de una persona, agrupados por subcuenta. Se agrupan aquí y
- * no en el servidor para que marcar uno lo mande al pie de su grupo en el
- * acto, sin esperar el viaje de ida y vuelta. Cada persona tiene su pestaña,
- * y lo que se escribe entra en la pestaña abierta. Los grupos se arrastran
- * desde el asa de su encabezado y cada persona guarda su propio orden.
- * Cada grupo se colapsa desde su nombre; qué está colapsado es cosa de este
- * navegador y no se guarda en Neon.
+ * El tablero de pendientes. "Todo" tiene una columna por persona y otra con
+ * lo que puede esperar; al elegir a una persona, las columnas son sus
+ * subcuentas, y ahí se reordenan, se colapsan y se agrega dentro de cada una.
+ *
+ * Se reparte aquí y no en el servidor para que marcar uno lo mueva en el
+ * acto, sin esperar el viaje de ida y vuelta. Qué filtro está puesto y qué
+ * está colapsado es cosa de este navegador y no se guarda en Neon; el orden
+ * de las subcuentas de cada persona, sí.
  */
 export function PendingList({
   pendings,
   groupOrder,
-  initialOwner,
+  initialView,
   initialCollapsed,
+  today,
   locations,
   locationsError,
 }: {
   pendings: Pending[]
   groupOrder: Order
-  initialOwner: PendingOwner
+  initialView: PendingView
   /** Llaves de `collapseKey` que este navegador dejó cerradas. */
   initialCollapsed: string[]
+  /** Hoy en México, `YYYY-MM-DD`; del servidor, para que los dos digan lo mismo. */
+  today: string
   locations: LocationOption[]
   locationsError: string | null
 }) {
   const [, start] = useTransition()
   const [error, setError] = useState<string | null>(null)
-  const [showDone, setShowDone] = useState(false)
-  const [owner, setOwner] = useState(initialOwner)
+  const [hideDone, setHideDone] = useState(true)
+  const [view, setView] = useState(initialView)
   const [collapsed, setCollapsed] = useState(() => new Set(initialCollapsed))
   const [all, edit] = useOptimistic(pendings, apply)
   const [order, setOrder] = useOptimistic(groupOrder, reorder)
-  const list = all.filter((p) => p.owner === owner)
+  const { owner } = view
 
   const names = useMemo(
     () => new Map(locations.map((l) => [l.id, l.name])),
     [locations],
   )
-  const groups = groupPendings(list, names, order[owner])
-  const shown = showDone ? groups : groups.filter((g) => g.open.length > 0)
-  const open = list.filter((p) => !p.done).length
-  const done = list.length - open
-  const waiting = list.filter((p) => !p.done && p.notUrgent).length
+  const list = view.all ? all : all.filter((p) => p.owner === owner)
+  const done = list.filter((p) => p.done).length
+  const columns = boardColumns(all)
+  const groups = view.all ? [] : groupPendings(list, names, order[owner])
+  const shown = hideDone ? groups.filter((g) => g.open.length > 0) : groups
   const shownKeys = shown.map((g) => collapseKey(owner, g.locationId))
   const allCollapsed =
     shownKeys.length > 0 && shownKeys.every((k) => collapsed.has(k))
+
+  const show = (next: PendingView) => {
+    setView(next)
+    setError(null)
+    rememberView(next)
+  }
 
   /**
    * Cambia qué está colapsado y lo recuerda. De paso suelta las llaves de
@@ -220,547 +192,166 @@ export function PendingList({
     })
   }
 
-  return (
-    <Tabs
-      value={owner}
-      onValueChange={(value) => {
-        if (!isPendingOwner(value)) return
-        setOwner(value)
-        setError(null)
-        rememberOwner(value)
-      }}
-    >
-      <TabsList
-        variant="line"
-        aria-label="De quién son los pendientes"
-        className="w-full justify-start overflow-x-auto border-b border-border pb-1"
-      >
-        {PENDING_OWNERS.map((o) => {
-          const n = all.filter((p) => p.owner === o.id && !p.done).length
-          return (
-            <TabsTrigger key={o.id} value={o.id} className="flex-none px-2">
-              {o.name}
-              <span className="num text-xs text-muted-foreground">{n}</span>
-            </TabsTrigger>
-          )
-        })}
-      </TabsList>
+  const actions: RowActions = {
+    onToggle: (id, value) =>
+      run({ type: "toggle", id, done: value }, () => togglePending(id, value)),
+    onNotUrgent: (id, value) =>
+      run({ type: "urgency", id, notUrgent: value }, () =>
+        setPendingNotUrgent(id, value),
+      ),
+    onDelete: (id) => run({ type: "delete", id }, () => deletePending(id)),
+  }
 
-      <TabsContent value={owner}>
-        <Instrument
-          label={`Pendientes de ${ownerName(owner)}`}
-          hint={`${cuenta(open, "abierto", "abiertos")} · ${cuenta(
-            groups.filter((g) => g.open.length > 0).length,
-            "subcuenta",
-            "subcuentas",
-          )}${
-            waiting > 0 ? ` · ${cuenta(waiting, "no urgente", "no urgentes")}` : ""
-          } · ${cuenta(done, "hecho", "hechos")}`}
-          action={
-            <div className="flex shrink-0 flex-wrap items-center justify-end gap-x-4 gap-y-2">
-              <Button
-                size="xs"
-                variant="ghost"
-                className="text-muted-foreground"
-                disabled={shownKeys.length === 0}
-                onClick={() =>
-                  collapse((next) => {
-                    for (const key of shownKeys) {
-                      if (allCollapsed) next.delete(key)
-                      else next.add(key)
-                    }
-                  })
-                }
-              >
-                {allCollapsed ? (
-                  <ChevronsUpDownIcon aria-hidden />
-                ) : (
-                  <ChevronsDownUpIcon aria-hidden />
-                )}
-                {allCollapsed ? "Expandir todo" : "Colapsar todo"}
-              </Button>
-              <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
-                <Switch
-                  size="sm"
-                  checked={showDone}
-                  onCheckedChange={setShowDone}
-                  // Sin hechos no hay qué encender, pero lo encendido siempre
-                  // se puede apagar: al cambiar de pestaña o desmarcar el
-                  // último hecho, la cuenta baja a 0 con el interruptor puesto.
-                  disabled={done === 0 && !showDone}
-                />
-                Ver tareas realizadas
-              </label>
-            </div>
+  return (
+    <div className="flex flex-col gap-4">
+      <div>
+        <NewPending
+          owner={owner}
+          onOwner={
+            view.all ? (next) => show({ all: true, owner: next }) : null
           }
+          locations={locations}
+          locationsError={locationsError}
+          onAdd={add}
+        />
+        {error && (
+          <p role="alert" className="mt-2 px-1 text-sm text-status-risk">
+            {error}
+          </p>
+        )}
+      </div>
+
+      <SummaryTiles columns={columns} today={today} />
+      <LoadPanel
+        load={accountLoad(list, names)}
+        whose={view.all ? "de todo el equipo" : `de ${ownerName(owner)}`}
+      />
+
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+        <div
+          role="group"
+          aria-label="De quién son los pendientes"
+          className="flex flex-wrap gap-2"
         >
-          <NewPending
-            locations={locations}
-            locationsError={locationsError}
-            onAdd={add}
-          />
-
-          {error && (
-            <p role="alert" className="border-b border-border px-4 py-2 text-xs text-status-risk">
-              {error}
-            </p>
-          )}
-
-          {shown.length === 0 ? (
-            <EmptyState title={done > 0 ? "Nada pendiente" : "Sin pendientes"}>
-              {done > 0
-                ? "Todo lo escrito está hecho. Enciende “Ver tareas realizadas” para repasarlo."
-                : "Escribe el primero arriba. Una frase basta."}
-            </EmptyState>
-          ) : (
-            <SortableGroups groups={shown} onMove={move}>
-              {(group, grip) => (
-                <Group
-                  group={group}
-                  grip={grip}
-                  showDone={showDone}
-                  collapsed={collapsed.has(collapseKey(owner, group.locationId))}
-                  onCollapse={(value) =>
-                    collapse((next) => {
-                      const key = collapseKey(owner, group.locationId)
-                      if (value) next.add(key)
-                      else next.delete(key)
-                    })
-                  }
-                  onNotUrgent={(id, value) =>
-                    run({ type: "urgency", id, notUrgent: value }, () =>
-                      setPendingNotUrgent(id, value),
-                    )
-                  }
-                  onAdd={(body) =>
-                    add(body, group.locationId, group.locationId ? group.name : null)
-                  }
-                  onToggle={(id, value) =>
-                    run({ type: "toggle", id, done: value }, () =>
-                      togglePending(id, value),
-                    )
-                  }
-                  onDelete={(id) =>
-                    run({ type: "delete", id }, () => deletePending(id))
-                  }
-                />
-              )}
-            </SortableGroups>
-          )}
-        </Instrument>
-      </TabsContent>
-    </Tabs>
-  )
-}
-
-/**
- * La caja de arriba: sirve para cualquier subcuenta, incluso una que todavía
- * no tiene ningún pendiente. La subcuenta elegida se queda puesta entre un
- * pendiente y el siguiente: casi siempre se escriben de a varios del mismo.
- */
-function NewPending({
-  locations,
-  locationsError,
-  onAdd,
-}: {
-  locations: LocationOption[]
-  locationsError: string | null
-  onAdd: (body: string, locationId: string | null, name: string | null) => void
-}) {
-  const [value, setValue] = useState("")
-  const [location, setLocation] = useState<LocationOption | null>(null)
-
-  const submit = () => {
-    const body = value.trim()
-    if (!body) return
-    setValue("")
-    onAdd(body, location?.id ?? null, location?.name ?? null)
-  }
-
-  return (
-    <form
-      className="flex flex-wrap items-center gap-2 border-b border-border p-3"
-      onSubmit={(e) => {
-        e.preventDefault()
-        submit()
-      }}
-    >
-      <Input
-        aria-label="Pendiente nuevo"
-        placeholder="Escribe un pendiente…"
-        // Alta de verdad: es el control que más se usa de la pantalla y hay
-        // que poder acertarle sin apuntar.
-        className="h-12 min-w-48 flex-1 px-3.5 text-base md:text-base"
-        maxLength={280}
-        value={value}
-        onChange={(e) => setValue(e.target.value)}
-      />
-      <LinkPicker
-        options={[
-          { value: "", label: SIN_SUBCUENTA },
-          ...locations.map((l) => ({
-            value: l.id,
-            label: l.name,
-            detail: l.email ?? undefined,
-          })),
-        ]}
-        placeholder="Buscar subcuenta…"
-        empty={locationsError ?? "Ninguna subcuenta coincide."}
-        buttonLabel={
-          <span className="min-w-0 truncate">
-            {location ? location.name : SIN_SUBCUENTA}
-          </span>
-        }
-        className="h-12 max-w-56 px-3.5 text-sm"
-        onPick={(id) =>
-          setLocation(locations.find((l) => l.id === id) ?? null)
-        }
-      />
-      <Button type="submit" className="h-12 px-4" disabled={!value.trim()}>
-        <PlusIcon aria-hidden />
-        Agregar
-      </Button>
-    </form>
-  )
-}
-
-/**
- * Los grupos, reordenables desde el asa de su encabezado. "Sin subcuenta"
- * no se arrastra ni recibe: siempre va al final.
- */
-function SortableGroups({
-  groups,
-  onMove,
-  children,
-}: {
-  groups: PendingGroup[]
-  onMove: (moved: string, target: string) => void
-  children: (group: PendingGroup, grip: React.ReactNode) => React.ReactNode
-}) {
-  const dndId = useId()
-  const sortable = groups.flatMap((g) => (g.locationId ? [g.locationId] : []))
-  const nameOf = (id: string | number) =>
-    groups.find((g) => g.locationId === id)?.name ?? "la subcuenta"
-
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
-    useSensor(KeyboardSensor, {
-      coordinateGetter: sortableKeyboardCoordinates,
-    }),
-  )
-
-  const onDragEnd = ({ active, over }: DragEndEvent) => {
-    if (!over || active.id === over.id) return
-    onMove(String(active.id), String(over.id))
-  }
-
-  const announcements: Announcements = {
-    onDragStart: ({ active }) => `Tomaste ${nameOf(active.id)}.`,
-    onDragOver: ({ active, over }) =>
-      over && over.id !== active.id
-        ? `${nameOf(active.id)} va en el lugar de ${nameOf(over.id)}.`
-        : `${nameOf(active.id)} sigue en su lugar.`,
-    onDragEnd: ({ active, over }) =>
-      over && over.id !== active.id
-        ? `${nameOf(active.id)} quedó en el lugar de ${nameOf(over.id)}.`
-        : `${nameOf(active.id)} se quedó donde estaba.`,
-    onDragCancel: ({ active }) =>
-      `Cancelado. ${nameOf(active.id)} se quedó donde estaba.`,
-  }
-
-  return (
-    <DndContext
-      id={dndId}
-      sensors={sensors}
-      collisionDetection={closestCenter}
-      modifiers={[verticalOnly]}
-      onDragEnd={onDragEnd}
-      accessibility={{
-        announcements,
-        screenReaderInstructions: {
-          draggable:
-            "Para mover una subcuenta, presiona espacio. Usa las flechas arriba y abajo para elegir su lugar y vuelve a presionar espacio para soltarla. Escape cancela.",
-        },
-      }}
-    >
-      <SortableContext items={sortable} strategy={verticalListSortingStrategy}>
-        <div className="divide-y divide-border">
-          {groups.map((group) =>
-            group.locationId ? (
-              <SortableGroup
-                key={group.locationId}
-                id={group.locationId}
-                name={group.name}
-              >
-                {(grip) => children(group, grip)}
-              </SortableGroup>
-            ) : (
-              <div key={SIN_SUBCUENTA}>{children(group, null)}</div>
-            ),
-          )}
+          <FilterPill
+            active={view.all}
+            onClick={() => show({ all: true, owner })}
+          >
+            Todo
+          </FilterPill>
+          {PENDING_OWNERS.map((o) => (
+            <FilterPill
+              key={o.id}
+              active={!view.all && owner === o.id}
+              onClick={() => show({ all: false, owner: o.id })}
+            >
+              {o.name}
+            </FilterPill>
+          ))}
         </div>
-      </SortableContext>
-    </DndContext>
-  )
-}
+        <p className="num text-xs text-muted-foreground">
+          {done} de {list.length} {list.length === 1 ? "hecho" : "hechos"}
+        </p>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 sm:ml-auto">
+          {!view.all && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="text-muted-foreground"
+              disabled={shownKeys.length === 0}
+              onClick={() =>
+                collapse((next) => {
+                  for (const key of shownKeys) {
+                    if (allCollapsed) next.delete(key)
+                    else next.add(key)
+                  }
+                })
+              }
+            >
+              {allCollapsed ? (
+                <ChevronsUpDownIcon aria-hidden />
+              ) : (
+                <ChevronsDownUpIcon aria-hidden />
+              )}
+              {allCollapsed ? "Expandir todo" : "Colapsar todo"}
+            </Button>
+          )}
+          <label className="flex cursor-pointer items-center gap-2 py-1 text-sm text-muted-foreground">
+            <Checkbox
+              checked={hideDone}
+              onCheckedChange={(value) => setHideDone(value === true)}
+            />
+            Ocultar hechos
+          </label>
+        </div>
+      </div>
 
-function SortableGroup({
-  id,
-  name,
-  children,
-}: {
-  id: string
-  name: string
-  children: (grip: React.ReactNode) => React.ReactNode
-}) {
-  const {
-    setNodeRef,
-    setActivatorNodeRef,
-    attributes,
-    listeners,
-    transform,
-    transition,
-    isDragging,
-  } = useSortable({ id, attributes: { roleDescription: "subcuenta reordenable" } })
-
-  return (
-    <div
-      ref={setNodeRef}
-      style={{ transform: CSS.Translate.toString(transform), transition }}
-      className={cn(
-        "relative bg-card",
-        isDragging && "z-10 shadow-md ring-1 ring-border",
-      )}
-    >
-      {children(
-        <button
-          type="button"
-          ref={setActivatorNodeRef}
-          {...attributes}
-          {...listeners}
-          aria-label={`Mover ${name}`}
-          className="-ml-1.5 flex size-5 shrink-0 cursor-grab touch-none items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none active:cursor-grabbing"
-        >
-          <GripVerticalIcon className="size-3.5" aria-hidden />
-        </button>,
+      {view.all ? (
+        <TeamBoard
+          columns={columns}
+          names={names}
+          showDone={!hideDone}
+          today={today}
+          actions={actions}
+        />
+      ) : shown.length === 0 ? (
+        <div className="rounded-lg border border-border bg-card">
+          <EmptyState title={done > 0 ? "Nada pendiente" : "Sin pendientes"}>
+            {done > 0
+              ? "Todo lo escrito está hecho. Desmarca “Ocultar hechos” para repasarlo."
+              : "Escribe el primero arriba. Una frase basta."}
+          </EmptyState>
+        </div>
+      ) : (
+        <PersonBoard
+          // Cada persona estrena tablero: ni una caja a medio escribir ni un
+          // "Ver más" abierto pasan de una a otra.
+          key={owner}
+          owner={owner}
+          groups={shown}
+          showDone={!hideDone}
+          today={today}
+          isCollapsed={(g) => collapsed.has(collapseKey(owner, g.locationId))}
+          onCollapse={(g, value) =>
+            collapse((next) => {
+              const key = collapseKey(owner, g.locationId)
+              if (value) next.add(key)
+              else next.delete(key)
+            })
+          }
+          onMove={move}
+          onAdd={(g, body) =>
+            add(body, g.locationId, g.locationId ? g.name : null)
+          }
+          actions={actions}
+        />
       )}
     </div>
   )
 }
 
-function Group({
-  group,
-  grip,
-  showDone,
-  collapsed,
-  onCollapse,
-  onAdd,
-  onToggle,
-  onNotUrgent,
-  onDelete,
+function FilterPill({
+  active,
+  onClick,
+  children,
 }: {
-  group: PendingGroup
-  /** Asa de arrastre; `null` en "Sin subcuenta", que no se mueve. */
-  grip: React.ReactNode
-  showDone: boolean
-  collapsed: boolean
-  onCollapse: (collapsed: boolean) => void
-  onNotUrgent: (id: string, notUrgent: boolean) => void
-  onAdd: (body: string) => void
-  onToggle: (id: string, done: boolean) => void
-  onDelete: (id: string) => void
+  active: boolean
+  onClick: () => void
+  children: React.ReactNode
 }) {
-  const rows = showDone ? [...group.open, ...group.done] : group.open
-  const waiting = group.open.filter((p) => p.notUrgent).length
-  const bodyId = useId()
-
   return (
-    <section>
-      <header className="flex items-center gap-2 bg-muted/40 px-4 py-2">
-        {grip ?? <span aria-hidden className="-ml-1.5 size-5 shrink-0" />}
-        <h3 className="min-w-0 flex-1 text-sm font-medium">
-          <button
-            type="button"
-            aria-expanded={!collapsed}
-            aria-controls={bodyId}
-            title={collapsed ? "Expandir" : "Colapsar"}
-            className="-my-1 flex w-full min-w-0 items-center gap-1.5 rounded-sm py-1 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-            onClick={() => onCollapse(!collapsed)}
-          >
-            <ChevronDownIcon
-              aria-hidden
-              className={cn(
-                "size-3.5 shrink-0 text-muted-foreground transition-transform",
-                collapsed && "-rotate-90",
-              )}
-            />
-            <span className="truncate">{group.name}</span>
-          </button>
-        </h3>
-        <span className="num shrink-0 text-xs text-muted-foreground">
-          {group.open.length}
-          {waiting > 0 && ` · ${waiting} no urgente${waiting === 1 ? "" : "s"}`}
-          {group.done.length > 0 && ` · ${group.done.length} hecho${group.done.length === 1 ? "" : "s"}`}
-        </span>
-      </header>
-
-      <div id={bodyId} hidden={collapsed}>
-        <ul className="divide-y divide-border">
-          {rows.map((p) => (
-            <Row
-              key={p.id}
-              pending={p}
-              onToggle={(done) => onToggle(p.id, done)}
-              onNotUrgent={(value) => onNotUrgent(p.id, value)}
-              onDelete={() => onDelete(p.id)}
-            />
-          ))}
-        </ul>
-
-        <AddToGroup name={group.name} onAdd={onAdd} />
-      </div>
-    </section>
-  )
-}
-
-function Row({
-  pending,
-  onToggle,
-  onNotUrgent,
-  onDelete,
-}: {
-  pending: Pending
-  onToggle: (done: boolean) => void
-  onNotUrgent: (notUrgent: boolean) => void
-  onDelete: () => void
-}) {
-  // Un pendiente que el servidor todavía no confirma no se puede marcar ni
-  // borrar: su id no existe en Neon.
-  const isDraft = pending.id.startsWith("draft_")
-  // Lo hecho ya no espera nada: ni etiqueta ni botón.
-  const waiting = pending.notUrgent && !pending.done
-
-  return (
-    <li className="group flex items-start gap-2 py-2 pr-2 pl-4 hover:bg-muted/30">
-      <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5">
-        <Checkbox
-          className="mt-0.5"
-          checked={pending.done}
-          disabled={isDraft}
-          onCheckedChange={(value) => onToggle(value === true)}
-        />
-        <span
-          className={cn(
-            "text-sm leading-snug",
-            pending.done && "text-muted-foreground line-through",
-            waiting && "text-muted-foreground",
-          )}
-        >
-          {pending.body}
-        </span>
-      </label>
-      {waiting && (
-        <StatusChip tone="idle" className="shrink-0">
-          No urgente
-        </StatusChip>
+    <button
+      type="button"
+      aria-pressed={active}
+      className={cn(
+        "rounded-full border px-3 py-1 text-sm font-medium transition-colors pointer-coarse:py-2",
+        active
+          ? "border-foreground bg-foreground text-background"
+          : "border-border bg-card text-muted-foreground hover:text-foreground",
       )}
-      {!pending.done && (
-        <Button
-          size="icon-xs"
-          variant="ghost"
-          className={cn(
-            "shrink-0 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100",
-            waiting && "text-foreground",
-          )}
-          disabled={isDraft}
-          aria-pressed={pending.notUrgent}
-          title={waiting ? "Quitar “no urgente”" : "Marcar como no urgente"}
-          aria-label={
-            waiting
-              ? `Quitar “no urgente” a “${pending.body}”`
-              : `Marcar “${pending.body}” como no urgente`
-          }
-          onClick={() => onNotUrgent(!pending.notUrgent)}
-        >
-          <ClockIcon />
-        </Button>
-      )}
-      <Button
-        size="icon-xs"
-        variant="ghost"
-        className="shrink-0 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
-        disabled={isDraft}
-        aria-label={`Eliminar “${pending.body}”`}
-        onClick={onDelete}
-      >
-        <Trash2Icon />
-      </Button>
-    </li>
-  )
-}
-
-/** La vía rápida: la subcuenta ya viene puesta, solo se escribe y Enter. */
-function AddToGroup({
-  name,
-  onAdd,
-}: {
-  name: string
-  onAdd: (body: string) => void
-}) {
-  const [open, setOpen] = useState(false)
-  const [value, setValue] = useState("")
-  const field = useRef<HTMLInputElement>(null)
-
-  const submit = () => {
-    const body = value.trim()
-    if (!body) return
-    setValue("")
-    onAdd(body)
-    // Se queda abierto: de a varios es como se escriben.
-    field.current?.focus()
-  }
-
-  if (!open) {
-    return (
-      <button
-        type="button"
-        className="flex w-full items-center gap-2 px-4 py-2 text-left text-xs text-muted-foreground hover:bg-muted/30 hover:text-foreground focus-visible:bg-muted/30 focus-visible:text-foreground focus-visible:outline-none"
-        onClick={() => setOpen(true)}
-      >
-        <PlusIcon aria-hidden className="size-3.5" />
-        Agregar a {name}…
-      </button>
-    )
-  }
-
-  return (
-    <form
-      className="p-2 pl-4"
-      onSubmit={(e) => {
-        e.preventDefault()
-        submit()
-      }}
-      onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget) && !value.trim()) {
-          setOpen(false)
-        }
-      }}
+      onClick={onClick}
     >
-      <Input
-        ref={field}
-        autoFocus
-        aria-label={`Pendiente nuevo para ${name}`}
-        placeholder="Escribe y Enter…"
-        maxLength={280}
-        value={value}
-        onChange={(e) => setValue(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") {
-            setValue("")
-            setOpen(false)
-          }
-        }}
-      />
-    </form>
+      {children}
+    </button>
   )
 }

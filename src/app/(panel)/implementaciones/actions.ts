@@ -2,13 +2,10 @@
 
 import { refresh } from "next/cache"
 import { del, head } from "@vercel/blob"
-import { and, eq, isNull, max } from "drizzle-orm"
+import { and, eq, isNull } from "drizzle-orm"
 
 import { db, schema } from "@/db"
-import {
-  checklistProgress,
-  checklistRows,
-} from "@/lib/implementations/checklist"
+import { checklistRows } from "@/lib/implementations/checklist"
 import {
   NOTE_IMAGE_MAX_COUNT,
   noteImageFolder,
@@ -21,6 +18,8 @@ import {
   listLocationOptions,
   searchLezgoContacts,
 } from "@/lib/repository"
+import { syncProgress } from "@/lib/implementations/write"
+import * as write from "@/lib/implementations/write"
 import type { ImplementationContact, ImplementationStage } from "@/lib/types"
 import { mexicoDay } from "@/lib/time"
 
@@ -29,14 +28,6 @@ type Done = { ok: true } | { ok: false; error: string }
 
 const NO_DB =
   "Sin base de datos: las implementaciones no se guardan en modo demo."
-
-const STAGES: readonly ImplementationStage[] = [
-  "scoping",
-  "building",
-  "review",
-  "launch",
-  "live",
-]
 
 export async function searchContacts(
   query: string,
@@ -114,23 +105,21 @@ export async function createImplementation(input: {
   return { ok: true, id }
 }
 
+/**
+ * Lo que también escribe el MCP vive en `lib/implementations/write.ts`. Aquí
+ * se vuelve a pintar la vista: `refresh()` solo existe en una Server Action.
+ */
+const painted = (r: Done): Done => {
+  if (r.ok) refresh()
+  return r
+}
+
 /** Cambia la etapa al soltar una tarjeta en otra columna del tablero. */
 export async function moveImplementation(
   id: string,
   stage: ImplementationStage,
-): Promise<Result> {
-  if (!db) return { ok: false, error: NO_DB }
-  if (!STAGES.includes(stage)) return { ok: false, error: "Etapa inválida." }
-
-  const [row] = await db
-    .update(schema.implementations)
-    .set({ stage, updatedAt: mexicoDay() })
-    .where(eq(schema.implementations.id, id))
-    .returning({ id: schema.implementations.id })
-  if (!row) return { ok: false, error: "Esa implementación ya no existe." }
-
-  refresh()
-  return { ok: true, id }
+): Promise<Done> {
+  return painted(await write.updateImplementation(id, { stage }))
 }
 
 export async function renameImplementation(
@@ -158,46 +147,12 @@ export async function setImplementationDueDate(
   id: string,
   dueAt: string | null,
 ): Promise<Done> {
-  if (!db) return { ok: false, error: NO_DB }
-  const valid =
-    dueAt === null ||
-    (/^\d{4}-\d{2}-\d{2}$/.test(dueAt) && !Number.isNaN(Date.parse(dueAt)))
-  if (!valid) {
-    return { ok: false, error: "Fecha inválida." }
-  }
-  const [row] = await db
-    .update(schema.implementations)
-    .set({ dueAt, updatedAt: mexicoDay() })
-    .where(eq(schema.implementations.id, id))
-    .returning({ id: schema.implementations.id })
-  if (!row) return { ok: false, error: "Esa implementación ya no existe." }
-  refresh()
-  return { ok: true }
+  return painted(await write.updateImplementation(id, { dueAt }))
 }
 
 /* -------------------------------------------------------------- checklist */
 
 const items = schema.implementationChecklistItems
-
-/**
- * El avance de la tarjeta es el del checklist. Se guarda en `progress` y no
- * se calcula al leer para que el tablero, la ficha y el copiloto lean la
- * misma cifra sin cargar los puntos.
- */
-async function syncProgress(implementationId: string) {
-  if (!db) return
-  const rows = await db
-    .select({ done: items.done })
-    .from(items)
-    .where(eq(items.implementationId, implementationId))
-  await db
-    .update(schema.implementations)
-    .set({
-      progress: checklistProgress(rows),
-      updatedAt: mexicoDay(),
-    })
-    .where(eq(schema.implementations.id, implementationId))
-}
 
 export async function toggleChecklistItem(
   itemId: string,
@@ -221,44 +176,8 @@ export async function addChecklistItem(
   label: string,
   parentId: string | null = null,
 ): Promise<Done> {
-  if (!db) return { ok: false, error: NO_DB }
-  const clean = label.trim().replace(/\s+/g, " ")
-  if (!clean) return { ok: false, error: "Escribe el punto." }
-  if (clean.length > 300) {
-    return { ok: false, error: "El punto pasa de 300 caracteres." }
-  }
-  if (parentId) {
-    const [parent] = await db
-      .select({ implementationId: items.implementationId, parentId: items.parentId })
-      .from(items)
-      .where(eq(items.id, parentId))
-    if (!parent || parent.implementationId !== implementationId) {
-      return { ok: false, error: "Ese punto ya no existe." }
-    }
-    if (parent.parentId) {
-      return { ok: false, error: "Los sub-puntos no llevan sub-puntos." }
-    }
-  }
-  const [last] = await db
-    .select({ position: max(items.position) })
-    .from(items)
-    .where(
-      and(
-        eq(items.implementationId, implementationId),
-        parentId ? eq(items.parentId, parentId) : isNull(items.parentId),
-      ),
-    )
-  await db.insert(items).values({
-    id: `ck_${crypto.randomUUID()}`,
-    implementationId,
-    parentId,
-    label: clean,
-    done: false,
-    position: (last?.position ?? -1) + 1,
-  })
-  await syncProgress(implementationId)
-  refresh()
-  return { ok: true }
+  const r = await write.addChecklistItem(implementationId, label, parentId)
+  return painted(r.ok ? { ok: true } : r)
 }
 
 /**

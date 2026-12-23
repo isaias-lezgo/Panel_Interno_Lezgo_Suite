@@ -1,7 +1,5 @@
 import { describe, expect, it } from "vitest"
 
-import type { ClientRow } from "@/lib/types"
-
 import {
   applyFilters,
   NONE,
@@ -9,14 +7,15 @@ import {
   optionsFor,
   valuesOf,
   without,
-  type ClientColumn,
+  valueLabel,
   type ColumnFilters,
 } from "./filters"
+import type { PortfolioRow } from "./portfolio"
 
 // Mediodía en México: los días no dependen de la zona del que corre la prueba.
 const now = new Date("2026-09-23T18:00:00Z")
 
-const fila = (extra: Partial<ClientRow> = {}): ClientRow => ({
+const fila = (extra: Partial<PortfolioRow> = {}): PortfolioRow => ({
   id: "c1",
   slug: "c1",
   name: "Cliente",
@@ -39,20 +38,9 @@ const fila = (extra: Partial<ClientRow> = {}): ClientRow => ({
     period: { value: null, source: null },
     membership: { value: null, source: null },
   },
+  health: null,
   ...extra,
 })
-
-const todas = new Set<ClientColumn>([
-  "etapa",
-  "membresia",
-  "soporte",
-  "periodicidad",
-  "vencimiento",
-  "subcuenta",
-  "stripe",
-  "mrr",
-  "cerrado",
-])
 
 const growth = fila({
   id: "g",
@@ -113,36 +101,54 @@ describe("applyFilters", () => {
   const con = (f: Partial<ColumnFilters>): ColumnFilters => ({ ...noFilters, ...f })
 
   it("sin filtros deja todo", () => {
-    expect(applyFilters(rows, noFilters, todas, now)).toHaveLength(3)
+    expect(applyFilters(rows, noFilters, now)).toHaveLength(3)
   })
 
   it("dentro de una columna suma; entre columnas exige las dos", () => {
     const f = con({ sets: { membresia: ["growth", "elite"] } })
-    expect(applyFilters(rows, f, todas, now).map((c) => c.id)).toEqual(["g", "e"])
+    expect(applyFilters(rows, f, now).map((c) => c.id)).toEqual(["g", "e"])
 
     const g = con({ sets: { membresia: ["growth", "elite"], soporte: ["si"] } })
-    expect(applyFilters(rows, g, todas, now).map((c) => c.id)).toEqual(["e"])
+    expect(applyFilters(rows, g, now).map((c) => c.id)).toEqual(["e"])
   })
 
   it("filtra lo que no está con NONE", () => {
     const f = con({ sets: { membresia: [NONE] } })
-    expect(applyFilters(rows, f, todas, now).map((c) => c.id)).toEqual(["v"])
+    expect(applyFilters(rows, f, now).map((c) => c.id)).toEqual(["v"])
   })
 
   it("el rango de MRR va en unidades y deja fuera a quien no tiene", () => {
     const f = con({ mrr: { min: 5_000, max: null } })
-    expect(applyFilters(rows, f, todas, now).map((c) => c.id)).toEqual(["e"])
+    expect(applyFilters(rows, f, now).map((c) => c.id)).toEqual(["e"])
 
     const g = con({ mrr: { min: null, max: 4_000 } })
-    expect(applyFilters(rows, g, todas, now).map((c) => c.id)).toEqual(["g"])
+    expect(applyFilters(rows, g, now).map((c) => c.id)).toEqual(["g"])
   })
 
-  it("una columna escondida no filtra", () => {
-    const f = con({ sets: { membresia: ["elite"] }, mrr: { min: 1, max: null } })
-    const sin = new Set(todas)
-    sin.delete("membresia")
-    sin.delete("mrr")
-    expect(applyFilters(rows, f, sin, now)).toHaveLength(3)
+  it("filtra por salud de uso; sin lectura cae en NONE", () => {
+    const zombi = fila({
+      id: "z",
+      health: {
+        group: "act",
+        status: "zombie",
+        reasons: [],
+        locationName: "Z",
+        locations: 1,
+      },
+    })
+    const ids = (uso: string[]) =>
+      applyFilters([zombi, vacio], con({ sets: { uso } }), now).map((c) => c.id)
+    expect(ids(["zombie"])).toEqual(["z"])
+    expect(ids([NONE])).toEqual(["v"])
+  })
+})
+
+describe("valueLabel", () => {
+  it("nombra los valores fijos, los de la cartera y lo que falta", () => {
+    expect(valueLabel("membresia", "growth")).toBe("Growth")
+    expect(valueLabel("uso", "risk")).toBe("En riesgo")
+    expect(valueLabel("subcuenta", "Imagine")).toBe("Imagine")
+    expect(valueLabel("subcuenta", NONE)).toBe("Sin enlazar")
   })
 })
 

@@ -286,31 +286,44 @@ es "no urgente" (`not_urgent`), que se pone y se quita desde el reloj del
 renglón: lo marcado baja al pie de los abiertos de su grupo, en gris y con
 su etiqueta. Cada
 pendiente es de una persona (`owner`): Juan Carlos, Isaías Rios o Ivan
-Salazar, fijos en `src/lib/pendings/owners.ts`, una pestaña cada uno. Lo que
-se escribe entra en la pestaña abierta, y la última abierta se recuerda en la
-cookie `pendientes_tab`, que lee el servidor para no parpadear. Se escriben desde la caja de arriba, que recuerda la
-subcuenta entre un pendiente y el siguiente, o desde la caja al pie de cada
-grupo, donde la subcuenta ya viene puesta. Marcar hecho no borra: el renglón
-se tacha y baja al pie de su grupo, y el interruptor "Ver tareas realizadas" los
-esconde. No se editan: se borran y se vuelven a escribir. Los grupos se
-arrastran arriba y abajo desde el asa de su encabezado (también con teclado:
+Salazar, fijos en `src/lib/pendings/owners.ts`. La vista tiene la forma del
+tablero "Pendientes de Operaciones" de Claude: caja de alta, un mosaico por
+persona más "No urgente", la carga por cuenta, píldoras para filtrar y
+columnas. **Todo** es una columna por persona y una con lo no urgente de todos
+(`team-board.tsx`, reparto en `src/lib/pendings/columns.ts`), de lo más nuevo a
+lo más viejo. **Una persona** es una columna por subcuenta
+(`person-board.tsx`), y ahí se ordena, se colapsa y se agrega dentro del grupo.
+El filtro se recuerda en la cookie `pendientes_tab` (`todo:isaias` o `isaias`,
+`src/lib/pendings/view.ts`), que lee el servidor para no parpadear; la persona
+de esa cookie es la que propone la caja de alta en "Todo". La caja recuerda la
+subcuenta entre un pendiente y el siguiente. Marcar hecho no borra: el renglón
+se tacha y baja al pie de su columna, y la casilla "Ocultar hechos", marcada
+por defecto, los esconde. No se editan: se borran y se vuelven a escribir. Los
+grupos se arrastran desde el asa de su encabezado (también con teclado:
 espacio, flechas, espacio); cada persona guarda su orden en
 `pending_group_order`, las subcuentas sin lugar van después por nombre y
-"Sin subcuenta" siempre al final. Cada grupo se colapsa desde su nombre, y
-"Colapsar todo" cierra los que se ven; qué está colapsado es de cada
-navegador y vive en la cookie `pendientes_colapsados`
-(`src/lib/pendings/collapsed.ts`), no en Neon. Escribir en un grupo
-colapsado lo abre. La agrupación vive
-en `src/lib/pendings/group.ts` y corre en el navegador, no en el servidor,
-para que marcar uno lo reordene al instante; el nombre del grupo se resuelve
-en vivo contra GHL y cae al que se guardó al escribirlo. Escribe solo a
+"Sin subcuenta" siempre al final. Las columnas se acomodan sin huecos con
+`use-masonry.ts`, que mide alturas y no cambia el orden del DOM. Qué está
+colapsado es de cada navegador y vive en la cookie `pendientes_colapsados`
+(`src/lib/pendings/collapsed.ts`), no en Neon; escribir en un grupo colapsado
+lo abre. La agrupación vive en `src/lib/pendings/group.ts` y corre en el
+navegador, para que marcar uno lo reordene al instante; el nombre del grupo se
+resuelve en vivo contra GHL y cae al que se guardó al escribirlo. Escribe solo a
 Neon: un pendiente no existe en GoHighLevel.
 
 **MCP del panel** (`/api/mcp`, `src/lib/mcp/`). Lo que Claude usa desde
 claude.ai, Cowork o Claude Code, con `Authorization: Bearer $PANEL_MCP_TOKEN`.
-Tres herramientas: `client_usage` (la foto diaria de uso, importes en pesos y
-no en centavos), `list_pendings` y `sync_board_pendings`, la única que
-escribe, y solo a Neon. No manda mensajes a clientes: eso va por el conector
+Lee (`reads.ts`): resumen de la agencia, cartera y ficha de cliente, uso de las
+cuentas, implementaciones con su checklist y sus notas, cobranza de un mes,
+serie de ingresos, subcuentas y pendientes. Escribe (`writes.ts`), solo a Neon y
+sin borrar nada: crear, cerrar, reabrir o aplazar un pendiente; cambiar la
+etapa o la fecha de una implementación, marcar o agregar puntos del checklist y
+dejar una nota de texto. Esas escrituras viven en `src/lib/pendings/write.ts` y
+`src/lib/implementations/write.ts`, que también usan las Server Actions: ahí
+`refresh()` no existe, lo llama la acción. Los importes salen en pesos o
+dólares, no en centavos (`answer.ts`). **Si agregas una herramienta que borra,
+cobra o manda mensajes, no va aquí**: por MCP no hay aprobación del panel.
+No manda mensajes a clientes: eso va por el conector
 de Lezgo Suite, con aprobación. `sync_board_pendings` pasa al panel el tablero
 "Pendientes de Operaciones" de Claude: cada uno vive en `pendings` como
 `tb_<id>`. "Esperando respuesta" cae en Isaías como no urgente y "Claude te
@@ -359,7 +372,7 @@ enlaces (suscripción de Stripe y subcuenta), las implementaciones con su
 checklist y sus notas, los pendientes y la foto diaria de uso. Las escrituras a GHL son los WhatsApp de Lezgo IA y, solo con
 `LEZGO_IA_WRITE_ACTIONS=1`, las tareas y los perdidos que pide un asesor.
 
-**Cuenta del cliente.** La tabla lleva cuatro columnas —membresía,
+**Cuenta del cliente.** La cartera lleva cuatro datos —membresía,
 servicio técnico, periodicidad y vencimiento de licencia— de **solo
 lectura** que **no existen como dato en ningún lado**: se deducen en cada
 lectura (`src/lib/clients/account.ts`) de sus suscripciones enlazadas que
@@ -377,12 +390,23 @@ periodicidad, del `recurring` del precio; el vencimiento, del
 `current_period_end` **del item**, no de la suscripción, que ya no lo
 trae. El servicio técnico se afirma si lo nombra un producto o la etapa;
 el "no" solo se dice cuando hay de dónde mirar. Al pasar el puntero, cada
-celda dice de dónde salió. Las columnas visibles se eligen desde
-"Columnas" y se guardan en el navegador (`src/components/clients/columns.tsx`):
-son diez y no caben juntas en un portátil.
-Cada encabezado lleva su filtro (`src/lib/clients/filters.ts`): valores a
-marcar con su conteo —que cuenta sobre lo que dejan los demás filtros— y
-rango para el MRR. Una columna escondida no filtra.
+celda dice de dónde salió.
+
+**Cartera.** La pestaña abre con cuatro cifras que filtran al apretarlas —MRR,
+vencen en 7 días, en riesgo y sin enlazar—, contadas siempre sobre toda la
+cartera activa. Debajo van las píldoras con lo que no está en el resumen; las
+dos comparten una sola vista activa (`src/lib/clients/portfolio.ts`). Quien ya
+no está en GHL sale solo en su propia vista y no suma en las cifras. La salud
+es la de la pestaña Uso, con la misma regla: un cliente cuenta por su subcuenta
+más sana; si no se puede leer, la cartera sale sin salud. La lista junta lo de
+cuenta en Cliente, Estado, Plan, Vencimiento y MRR: lo que casi todos comparten
+va atenuado y lo que sale de lo normal lleva `StatusChip`. Toda la fila lleva a
+la ficha y en angosto se apila. Los filtros viven en un solo panel
+(`filter-panel.tsx`, lógica en `src/lib/clients/filters.ts`): valores a marcar
+con su conteo —que cuenta sobre lo que dejan los demás filtros— y rango para el
+MRR; los puestos salen como fichas que se quitan una por una. "Campos" elige
+qué se ve y se guarda en el navegador (`src/lib/clients/fields.ts`). Un filtro
+aplica aunque su campo esté escondido, porque su ficha está a la vista.
 
 **Uso de las cuentas.** La pestaña "Uso" de Clientes (`/clientes?tab=uso`)
 dice qué subcuentas están vivas, para ver venir una cancelación. Sale de una
@@ -672,7 +696,7 @@ pnpm build        # build de producción
 pnpm start        # sirve el build
 pnpm typecheck    # tsc --noEmit
 pnpm lint         # eslint
-pnpm test         # vitest, 30 archivos: Stripe y cobranza, clientes, filtros, uso de cuentas, entregas, pendientes, Lezgo IA, ritmo de GHL, hora, reintento y sesión
+pnpm test         # vitest, 36 archivos: Stripe y cobranza, clientes, filtros, uso de cuentas, entregas, pendientes, Lezgo IA, ritmo de GHL, hora, reintento y sesión
 pnpm db:push      # aplica el esquema a Neon — interactivo, necesita TTY
 pnpm db:generate  # escribe el SQL de la migración en drizzle/
 pnpm db:seed      # carga src/data/demo.ts en Neon — VACÍA las tablas primero

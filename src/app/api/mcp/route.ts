@@ -4,8 +4,8 @@ import { denyMcp } from "@/lib/mcp/auth"
 import { MCP_INSTRUCTIONS, registerPanelTools } from "@/lib/mcp/tools"
 
 /**
- * El MCP del panel: Claude (claude.ai, Cowork, Claude Code) lee el uso de las
- * cuentas y sincroniza su tablero de pendientes. Fuera del candado del panel;
+ * El MCP del panel: Claude (claude.ai, Cowork, Claude Code) lee la
+ * cartera, la cobranza y las implementaciones, y lleva los pendientes. Fuera del candado del panel;
  * lo cierra `PANEL_MCP_TOKEN`.
  */
 export const maxDuration = 60
@@ -13,7 +13,7 @@ export const maxDuration = 60
 const handler = createMcpHandler(
   () => {
     const server = new McpServer(
-      { name: "panel-lezgo-suite", version: "1.0.0" },
+      { name: "panel-lezgo-suite", version: "1.1.0" },
       { instructions: MCP_INSTRUCTIONS },
     )
     registerPanelTools(server)

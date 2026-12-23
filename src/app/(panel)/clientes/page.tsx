@@ -4,7 +4,8 @@ import { ClientsTable } from "@/components/clients/clients-table"
 import { SyncButton } from "@/components/clients/sync-button"
 import { UsageRefreshButton } from "@/components/clients/usage-refresh-button"
 import { UsageView } from "@/components/clients/usage-view"
-import { Instrument, PageHeader } from "@/components/panel/page-header"
+import { PageHeader } from "@/components/panel/page-header"
+import { healthByClient } from "@/lib/clients/portfolio"
 import { syncClientsIfStale } from "@/lib/clients/sync"
 import { mrrAtRisk } from "@/lib/clients/usage"
 import { money } from "@/lib/format"
@@ -44,22 +45,6 @@ export default async function ClientesPage({
 
   const [rows, syncedAt] = await Promise.all([listClientRows(), lastSyncAt()])
   const currency = baseCurrency()
-  const active = rows.filter((r) => !r.orphaned)
-  const mrr = active.reduce((s, r) => s + (r.mrr ?? 0), 0)
-  const unlinked = active.filter(
-    (r) => r.subscriptionCount === 0 || r.locationNames.length === 0,
-  ).length
-
-  const hint = [
-    `${active.length} activos`,
-    `${money(mrr, currency)} MRR`,
-    `${unlinked} sin enlazar`,
-    syncedAt
-      ? `sync ${stamp(syncedAt)}`
-      : null,
-  ]
-    .filter(Boolean)
-    .join(" · ")
 
   return (
     <div className="blueprint">
@@ -100,9 +85,7 @@ export default async function ClientesPage({
             view={vista === "tabla" ? "tabla" : "tablero"}
           />
         ) : (
-          <Instrument label="Cartera completa" hint={hint}>
-            <ClientsTable clients={rows} currency={currency} />
-          </Instrument>
+          <PortfolioSection rows={rows} currency={currency} syncedAt={syncedAt} />
         )}
       </div>
     </div>
@@ -131,6 +114,40 @@ function TabLink({
     >
       {children}
     </Link>
+  )
+}
+
+/**
+ * La cartera con su salud de uso. El uso es un extra: si no se puede leer o
+ * todavía no hay ninguna lectura, la lista sale igual, sin él.
+ */
+async function PortfolioSection({
+  rows,
+  currency,
+  syncedAt,
+}: {
+  rows: ClientRow[]
+  currency: Currency
+  syncedAt: string | null
+}) {
+  const board = await getUsageBoard(rows).catch((error) => {
+    console.error("Cartera sin salud de uso:", error)
+    return null
+  })
+  const health = board?.readAt ? healthByClient(board.rows) : null
+
+  return (
+    <ClientsTable
+      clients={rows.map((r) => ({ ...r, health: health?.get(r.id) ?? null }))}
+      currency={currency}
+      now={new Date().toISOString()}
+      hint={
+        syncedAt
+          ? `Última sincronización con GHL: ${stamp(syncedAt)}`
+          : "Todavía no se sincroniza con GHL"
+      }
+      withUsage={health !== null}
+    />
   )
 }
 

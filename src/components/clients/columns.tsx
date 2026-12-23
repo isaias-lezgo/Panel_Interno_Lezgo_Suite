@@ -1,7 +1,7 @@
 "use client"
 
 import { useSyncExternalStore } from "react"
-import { Columns3Icon } from "lucide-react"
+import { SlidersHorizontalIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import {
@@ -14,81 +14,43 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import type { ClientColumn } from "@/lib/clients/filters"
+import {
+  defaultFields,
+  fieldLabel,
+  fieldOrder,
+  readFields,
+  type FieldKey,
+} from "@/lib/clients/fields"
 
-/**
- * Qué columnas se ven en la tabla de clientes. Son diez y no caben juntas
- * en una pantalla de portátil, así que cada quien enciende las suyas y la
- * elección se queda en el navegador. La columna "Cliente" no se apaga: sin
- * ella la fila no dice de quién habla.
- */
-
-export type ColumnKey = ClientColumn
-
-export const columnLabel: Record<ColumnKey, string> = {
-  etapa: "Etapa",
-  membresia: "Membresía",
-  soporte: "Servicio técnico",
-  periodicidad: "Periodicidad",
-  vencimiento: "Vencimiento",
-  subcuenta: "Subcuenta GHL",
-  stripe: "Suscripciones",
-  mrr: "MRR",
-  cerrado: "Cerrado",
-}
-
-/** El orden en el que se dibujan, encendidas o no. */
-export const columnOrder: ColumnKey[] = [
-  "etapa",
-  "membresia",
-  "soporte",
-  "periodicidad",
-  "vencimiento",
-  "subcuenta",
-  "stripe",
-  "mrr",
-  "cerrado",
-]
-
-/** Lo que se ve al llegar: todo menos Suscripciones y Cerrado, que caben peor. */
-export const defaultColumns: ColumnKey[] = [
-  "etapa",
-  "membresia",
-  "soporte",
-  "periodicidad",
-  "vencimiento",
-  "subcuenta",
-  "mrr",
-]
-
-const CLAVE = "lezgo.clientes.columnas"
+const CLAVE = "lezgo.clientes.campos"
+/** La de la tabla anterior; `readFields` la traduce mientras no haya una nueva. */
+const CLAVE_VIEJA = "lezgo.clientes.columnas"
 
 /**
  * La elección vive fuera de React —en `localStorage`— y por eso se lee con
- * `useSyncExternalStore`: el servidor devuelve las de siempre y el navegador
- * las guardadas, sin que el primer render pinte un HTML distinto al del
- * servidor. `guardadas` se conserva para que la instantánea sea estable.
+ * `useSyncExternalStore`: el servidor devuelve los de siempre y el navegador
+ * los guardados, sin que el primer render pinte un HTML distinto al del
+ * servidor. `guardados` se conserva para que la instantánea sea estable.
  */
-let guardadas: ColumnKey[] | null = null
+let guardados: FieldKey[] | null = null
 const oyentes = new Set<() => void>()
 
-function leer(): ColumnKey[] {
-  if (guardadas) return guardadas
+function leer(): FieldKey[] {
+  if (guardados) return guardados
   try {
-    const raw = localStorage.getItem(CLAVE)
-    const saved = raw ? JSON.parse(raw) : null
-    guardadas = Array.isArray(saved)
-      ? columnOrder.filter((c) => saved.includes(c))
-      : defaultColumns
+    guardados = readFields(
+      localStorage.getItem(CLAVE),
+      localStorage.getItem(CLAVE_VIEJA),
+    )
   } catch {
-    // Un navegador sin almacenamiento se queda con las de siempre.
-    guardadas = defaultColumns
+    // Un navegador sin almacenamiento se queda con los de siempre.
+    guardados = defaultFields
   }
-  return guardadas
+  return guardados
 }
 
-function escribir(next: ColumnKey[]) {
-  guardadas = next
+function escribir(next: FieldKey[]) {
+  guardados = next
   try {
     localStorage.setItem(CLAVE, JSON.stringify(next))
   } catch {}
@@ -102,46 +64,45 @@ function suscribir(cb: () => void) {
   }
 }
 
-export function useColumns() {
-  const columns = useSyncExternalStore(suscribir, leer, () => defaultColumns)
+export function useFields() {
+  const fields = useSyncExternalStore(suscribir, leer, () => defaultFields)
 
-  const toggle = (key: ColumnKey, on: boolean) =>
+  const toggle = (key: FieldKey, on: boolean) =>
     escribir(
       on
-        ? columnOrder.filter((c) => c === key || columns.includes(c))
-        : columns.filter((c) => c !== key),
+        ? fieldOrder.filter((c) => c === key || fields.includes(c))
+        : fields.filter((c) => c !== key),
     )
 
-  return { columns, toggle, reset: () => escribir(defaultColumns) }
+  return { fields, toggle, reset: () => escribir(defaultFields) }
 }
 
-export function ColumnPicker({
-  columns,
+export function FieldPicker({
+  fields,
   toggle,
   reset,
-}: ReturnType<typeof useColumns>) {
+}: ReturnType<typeof useFields>) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
         render={
-          <Button variant="outline" size="sm" aria-label="Elegir columnas">
-            <Columns3Icon />
-            Columnas
-            <span className="num text-muted-foreground">{columns.length + 1}</span>
+          <Button variant="outline" size="sm" aria-label="Elegir qué datos se ven">
+            <SlidersHorizontalIcon aria-hidden />
+            Campos
           </Button>
         }
       />
       <DropdownMenuContent align="end" className="w-52">
         <DropdownMenuGroup>
-          <DropdownMenuLabel>Columnas visibles</DropdownMenuLabel>
-          {columnOrder.map((key) => (
+          <DropdownMenuLabel>Datos visibles</DropdownMenuLabel>
+          {fieldOrder.map((key) => (
             <DropdownMenuCheckboxItem
               key={key}
-              checked={columns.includes(key)}
+              checked={fields.includes(key)}
               closeOnClick={false}
               onCheckedChange={(on) => toggle(key, on)}
             >
-              {columnLabel[key]}
+              {fieldLabel[key]}
             </DropdownMenuCheckboxItem>
           ))}
         </DropdownMenuGroup>

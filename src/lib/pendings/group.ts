@@ -4,7 +4,19 @@ import type { Pending, PendingGroup } from "@/lib/types"
 export const SIN_SUBCUENTA = "Sin subcuenta"
 
 /** Cuándo se cerró; un hecho viejo sin `doneAt` se ordena por cuándo nació. */
-const closedAt = (p: Pending) => p.doneAt ?? p.createdAt
+export const closedAt = (p: Pending) => p.doneAt ?? p.createdAt
+
+/**
+ * El nombre de la subcuenta de un pendiente: lo que GHL dice hoy, si no el
+ * que se guardó al escribirlo, y si tampoco hay, el id.
+ */
+export function locationName(
+  p: Pick<Pending, "ghlLocationId" | "ghlLocationName">,
+  names: ReadonlyMap<string, string>,
+): string {
+  if (!p.ghlLocationId) return SIN_SUBCUENTA
+  return names.get(p.ghlLocationId) ?? p.ghlLocationName ?? p.ghlLocationId
+}
 
 /**
  * Agrupa los pendientes por subcuenta y los deja listos para pintarse. El
@@ -33,9 +45,7 @@ export function groupPendings(
     if (!group) {
       group = {
         locationId: id,
-        name: id
-          ? (names.get(id) ?? row.ghlLocationName ?? id)
-          : SIN_SUBCUENTA,
+        name: locationName(row, names),
         open: [],
         done: [],
       }
@@ -67,7 +77,7 @@ export function groupPendings(
 
 /**
  * El orden nuevo tras soltar `moved` en el lugar de `target`. Se calcula
- * sobre todos los grupos con subcuenta, también los que "Ver tareas realizadas" tiene
+ * sobre todos los grupos con subcuenta, también los que "Ocultar hechos" tiene
  * escondidos, y se guarda completo: desde el primer arrastre, cada
  * subcuenta de la pestaña queda con su lugar explícito.
  */

@@ -1,10 +1,11 @@
-import type { ClientRow } from "@/lib/types"
 import { daysUntil } from "@/lib/implementations/due"
 
 import { membershipLabel, periodLabel } from "./account"
+import type { PortfolioRow } from "./portfolio"
+import { usageLabel, usageOrder } from "./usage"
 
 /**
- * Filtros por columna de la tabla de clientes. Cada columna reparte las filas
+ * Filtros de la cartera de clientes. Cada dato reparte las filas
  * en valores con nombre —una membresía, un tramo de vencimiento, una
  * subcuenta— y el filtro deja pasar las que caen en alguno de los elegidos.
  * El MRR es la excepción: se filtra por rango. Puro para poder probarlo sin
@@ -13,6 +14,7 @@ import { membershipLabel, periodLabel } from "./account"
 
 export type ClientColumn =
   | "etapa"
+  | "uso"
   | "membresia"
   | "soporte"
   | "periodicidad"
@@ -23,6 +25,22 @@ export type ClientColumn =
   | "cerrado"
 
 export type SetColumn = Exclude<ClientColumn, "mrr">
+
+/** El orden y el nombre con el que salen en el panel de filtros. */
+export const filterLabel: Record<ClientColumn, string> = {
+  etapa: "Etapa",
+  uso: "Salud",
+  membresia: "Membresía",
+  soporte: "Servicio técnico",
+  periodicidad: "Periodicidad",
+  vencimiento: "Vencimiento",
+  mrr: "MRR",
+  subcuenta: "Subcuenta",
+  stripe: "Suscripción de Stripe",
+  cerrado: "Fecha de cierre",
+}
+
+export const filterOrder = Object.keys(filterLabel) as ClientColumn[]
 
 /** Unidades enteras de la moneda base, no centavos: es lo que se teclea. */
 export type Range = { min: number | null; max: number | null }
@@ -62,6 +80,10 @@ const cerradoLabel: Record<string, string> = {
  * de la cartera, no de una lista que conozcamos.
  */
 const fixed: Partial<Record<SetColumn, Record<string, string>>> = {
+  uso: {
+    ...Object.fromEntries(usageOrder.map((s) => [s, usageLabel[s].label])),
+    [NONE]: "Sin lectura",
+  },
   membresia: { ...membershipLabel, [NONE]: "Sin definir" },
   soporte: { si: "Activo", no: "Sin servicio", [NONE]: "Sin definir" },
   periodicidad: { ...periodLabel, [NONE]: "Sin definir" },
@@ -90,12 +112,14 @@ function wonBucket(iso: string, now: Date) {
 /** En qué valores cae una fila para una columna. Una subcuenta por enlace. */
 export function valuesOf(
   column: SetColumn,
-  c: ClientRow,
+  c: PortfolioRow,
   now = new Date(),
 ): string[] {
   switch (column) {
     case "etapa":
       return [c.stage]
+    case "uso":
+      return [c.health?.status ?? NONE]
     case "membresia":
       return [c.account.membership.value ?? NONE]
     case "soporte": {
@@ -124,20 +148,18 @@ function inRange(cents: number | null, { min, max }: Range) {
 }
 
 /**
- * Las filas que pasan todos los filtros de las columnas en `visible`. Una
- * columna escondida no filtra: nadie adivina por qué faltan filas si el
- * filtro que las quitó no está a la vista.
+ * Las filas que pasan todos los filtros puestos, se vea o no ese dato en la
+ * lista: cada filtro puesto sale como ficha arriba, así que nunca faltan
+ * filas sin explicación.
  */
 export function applyFilters(
-  rows: ClientRow[],
-  filters: ColumnFilters,
-  visible: ReadonlySet<ClientColumn>,
+  rows: PortfolioRow[],
+  { sets: chosenSets, mrr }: ColumnFilters,
   now = new Date(),
 ) {
-  const sets = (Object.entries(filters.sets) as [SetColumn, string[]][]).filter(
-    ([k, v]) => visible.has(k) && v.length > 0,
+  const sets = (Object.entries(chosenSets) as [SetColumn, string[]][]).filter(
+    ([, v]) => v.length > 0,
   )
-  const mrr = visible.has("mrr") ? filters.mrr : noFilters.mrr
 
   return rows.filter(
     (c) =>
@@ -155,7 +177,7 @@ export function applyFilters(
  */
 export function optionsFor(
   column: SetColumn,
-  rows: ClientRow[],
+  rows: PortfolioRow[],
   now = new Date(),
 ): FilterOption[] {
   const counts = new Map<string, number>()
@@ -184,6 +206,11 @@ export function optionsFor(
         ? [{ value: NONE, label: "Sin enlazar", count: counts.get(NONE)! }]
         : [],
     )
+}
+
+/** El nombre de un valor elegido, para su ficha. */
+export function valueLabel(column: SetColumn, value: string) {
+  return fixed[column]?.[value] ?? (value === NONE ? "Sin enlazar" : value)
 }
 
 export function isActive(
