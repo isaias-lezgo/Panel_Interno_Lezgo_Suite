@@ -13,7 +13,6 @@ import {
   ghl,
   isTransientGhlError,
   type GhlContact,
-  type GhlUser,
 } from "@/lib/ghl/client"
 import { locationToken, oauthConfigured } from "@/lib/ghl/oauth"
 import {
@@ -21,6 +20,7 @@ import {
   lezgoSuite,
   lezgoSuiteEnabled,
 } from "@/lib/ghl/lezgo-suite"
+import { isLezgoStaff } from "@/lib/ghl/staff"
 import {
   applyConfig,
   defaultAccountConfig,
@@ -1143,18 +1143,6 @@ export async function getPortfolioSummary() {
 }
 
 /* -------------------------------------------------------------- Lezgo IA */
-
-/**
- * Un usuario con acceso a la subcuenta Lezgo Suite, o con correo nuestro, es
- * del equipo de la agencia: GHL lo lista como "account" en cada subcuenta
- * que atiende, pero no es asesor del cliente.
- */
-function isLezgoStaff(user: GhlUser) {
-  return (
-    (user.roles?.locationIds ?? []).includes(LEZGO_SUITE_LOCATION_ID) ||
-    /lezgosuite/i.test(user.email ?? "")
-  )
-}
 
 /**
  * Topes de la carga de Lezgo IA, que hace una llamada por asesor: unas 360

@@ -7,6 +7,7 @@ import {
   jsonb,
   pgTable,
   primaryKey,
+  real,
   text,
   timestamp,
 } from "drizzle-orm/pg-core"
@@ -15,6 +16,9 @@ import type { PendingBucket } from "@/lib/pendings/buckets"
 import type { BoardState } from "@/lib/pendings/board"
 
 import type { UsageReading, UsageStatus } from "../lib/clients/usage"
+import type { MaintenanceReading } from "../lib/maintenance/reading"
+import type { ReviewSignal, SampleRef } from "../lib/maintenance/review-types"
+import type { Finding, SignalId } from "../lib/maintenance/signals"
 
 /**
  * Schema mirrors the domain types in `src/lib/types.ts` one-to-one so the
@@ -113,6 +117,70 @@ export const locationUsageSnapshots = pgTable(
     readAt: timestamp("read_at", { withTimezone: true, mode: "string" }).notNull(),
   },
   (t) => [primaryKey({ columns: [t.ghlLocationId, t.day] })],
+)
+
+/**
+ * La foto diaria de Mantenimiento: solo números, nunca textos ni datos de los
+ * leads. Los hallazgos se deducen de ella en `src/lib/maintenance/signals.ts`.
+ */
+export const locationMaintenanceSnapshots = pgTable(
+  "location_maintenance_snapshots",
+  {
+    ghlLocationId: text("ghl_location_id").notNull(),
+    day: date("day", { mode: "string" }).notNull(),
+    reading: jsonb("reading").$type<MaintenanceReading>().notNull(),
+    readAt: timestamp("read_at", { withTimezone: true, mode: "string" }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.ghlLocationId, t.day] })],
+)
+
+/**
+ * La revisión de Claude de una subcuenta. `sample` son los ids de las
+ * conversaciones que se le entregaron —el texto no se guarda— y solo se
+ * aceptan señales que citen esos ids. Sin `reviewedAt`, se entregó la muestra
+ * y no ha contestado.
+ */
+export const maintenanceReviews = pgTable(
+  "maintenance_reviews",
+  {
+    ghlLocationId: text("ghl_location_id").notNull(),
+    day: date("day", { mode: "string" }).notNull(),
+    sample: jsonb("sample").$type<SampleRef[]>().notNull(),
+    summary: text("summary"),
+    signals: jsonb("signals").$type<ReviewSignal[]>().notNull().default([]),
+    /** Condición → párrafo para el cliente, con `{cifra}`. */
+    paragraphs: jsonb("paragraphs").$type<Record<string, string>>().notNull().default({}),
+    sampledAt: timestamp("sampled_at", { withTimezone: true, mode: "string" }).notNull(),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true, mode: "string" }),
+  },
+  (t) => [primaryKey({ columns: [t.ghlLocationId, t.day] })],
+)
+
+/**
+ * Lo que el equipo hizo con cada hallazgo. Un mensaje enviado deja una fila
+ * por punto, con el mismo `batchId` y la cifra de ese día, para comparar
+ * después. Deshacer no borra: pone `undoneAt`.
+ */
+export const maintenanceActions = pgTable(
+  "maintenance_actions",
+  {
+    id: text("id").primaryKey(),
+    batchId: text("batch_id").notNull(),
+    clientId: text("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "cascade" }),
+    ghlLocationId: text("ghl_location_id").notNull(),
+    signal: text("signal").$type<SignalId>().notNull(),
+    condition: text("condition").notNull(),
+    kind: text("kind").$type<"sent" | "dismissed">().notNull(),
+    message: text("message"),
+    value: real("value").notNull(),
+    format: text("format").$type<Finding["format"]>().notNull(),
+    better: text("better").$type<Finding["better"]>().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "string" }).notNull(),
+    undoneAt: timestamp("undone_at", { withTimezone: true, mode: "string" }),
+  },
+  (t) => [index("maintenance_actions_client_idx").on(t.clientId)],
 )
 
 /**

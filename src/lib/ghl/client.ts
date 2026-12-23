@@ -49,6 +49,8 @@ export type GhlContact = {
   source?: string
   dateAdded?: string
   customFields?: { id: string; value: unknown }[]
+  /** Cursor de la búsqueda: el del último contacto pide la página siguiente. */
+  searchAfter?: unknown[]
   /** Solo en `POST /contacts/search`: vacío si no tiene ninguna. */
   opportunities?: { id: string }[]
   /** De dónde llegó. "CRM UI" es captura a mano. */

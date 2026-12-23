@@ -6,6 +6,7 @@ import { eq } from "drizzle-orm"
 import { db, schema } from "@/db"
 import { syncClientsFromGhl, type SyncResult } from "@/lib/clients/sync"
 import { syncUsage, type UsageSyncResult } from "@/lib/clients/usage-sync"
+import { syncMaintenance } from "@/lib/maintenance/sync"
 import {
   listChargeAccountOptions,
   listSubscriptionOptions,
@@ -32,6 +33,13 @@ export async function syncClients(): Promise<SyncResult> {
 /** Lee de GHL el uso de cada subcuenta. Solo escribe la foto en Neon. */
 export async function refreshUsage(): Promise<UsageSyncResult> {
   const result = await syncUsage()
+  refresh()
+  return result
+}
+
+/** Vuelve a leer lo de Mantenimiento, aunque ya haya foto de hoy. */
+export async function refreshMaintenance(): Promise<UsageSyncResult> {
+  const result = await syncMaintenance({ force: true })
   refresh()
   return result
 }
