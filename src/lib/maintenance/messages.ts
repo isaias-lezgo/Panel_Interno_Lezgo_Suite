@@ -8,13 +8,20 @@ import { plain } from "@/lib/mcp/answer"
 
 export type Sender = "lead" | "person" | "automatic" | "unknown"
 
+export type FailureKind = "meta" | "invalid" | "disconnected" | "funds" | "setup" | "other"
+
 export type MessageStats = {
   outbound: { person: number; automatic: number; unknown: number }
   /** Salientes por la API oficial de WhatsApp. */
   whatsappApi: number
   /** Salientes por cualquier otro canal, incluido el WhatsApp por QR. */
   otherChannels: number
-  failed: { meta: number; invalid: number; other: number }
+  /**
+   * Por qué no se entregaron. `meta`: límite a promocionales; `invalid`: número
+   * sin WhatsApp; `disconnected`: el WhatsApp por QR se cayó; `funds`: sin saldo;
+   * `setup`: algo mal armado, como una plantilla con el archivo equivocado.
+   */
+  failed: Record<FailureKind, number>
   inbound: number
   inboundOffHours: number
   /** Conversaciones que esperaban respuesta y ya se sabe si llegó en 24 h. */
@@ -92,10 +99,15 @@ export function median(values: number[]): number | null {
   return sorted.length % 2 ? sorted[half] : (sorted[half - 1] + sorted[half]) / 2
 }
 
-function failureKind(error: unknown): keyof MessageStats["failed"] {
+function failureKind(error: unknown): FailureKind {
   const text = plain(typeof error === "string" ? error : (JSON.stringify(error) ?? ""))
-  if (/healthy ecosystem|part of an experiment/.test(text)) return "meta"
-  if (/active whatsapp account|no phone number|invalid (phone|number)|not a valid/.test(text)) {
+  if (/healthy ecosystem|part of an experiment|stop receiving marketing/.test(text)) return "meta"
+  if (/not connected|no connected instances|could not select a whatsapp number/.test(text)) {
+    return "disconnected"
+  }
+  if (/insufficient funds/.test(text)) return "funds"
+  if (/please share a link containing|no numbers available/.test(text)) return "setup"
+  if (/active whatsapp account|no phone number|not a valid|message undeliverable/.test(text)) {
     return "invalid"
   }
   return "other"
@@ -110,7 +122,7 @@ export function summarizeMessages(
     outbound: { person: 0, automatic: 0, unknown: 0 },
     whatsappApi: 0,
     otherChannels: 0,
-    failed: { meta: 0, invalid: 0, other: 0 },
+    failed: { meta: 0, invalid: 0, disconnected: 0, funds: 0, setup: 0, other: 0 },
     inbound: 0,
     inboundOffHours: 0,
     waiting: 0,

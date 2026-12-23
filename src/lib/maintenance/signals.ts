@@ -18,11 +18,11 @@ export const LIMITS = {
   E4: { base: 20, warn: 0.4, critical: 0.8 },
   E5: { base: 20, warn: 0.4, days: 14 },
   E6: { base: 10, warn: 0.4 },
-  E7: { base: 20, stages: 12, unused: 0.4 },
-  R1: { base: 15, warnMin: 60, criticalMin: 240, warn: 0.2, critical: 0.4 },
+  E7: { base: 20, stages: 12, unused: 0.6 },
+  R1: { base: 15, warnMin: 60, criticalMin: 240, warn: 0.25, critical: 0.4 },
   R2: { base: 30, share: 0.3, minutes: 180 },
   R3: { base: 50, warn: 0.9, unknown: 0.3 },
-  R4: { base: 10, warn: 0.6 },
+  R4: { base: 5, warn: 0.6 },
   T1: { base: 20, unassigned: 0.3, top: 0.8, users: 3 },
   T2: { users: 3, warn: 0.5 },
   T3: { replies: 10, times: 3, minutes: 60 },
@@ -34,7 +34,7 @@ export const LIMITS = {
   B1: { warn: 200 },
   B2: { dnd: 10, base: 30, share: 0.03 },
   B3: { base: 5, warn: 0.6 },
-  S1: { count: 5, warn: 0.05, critical: 0.2 },
+  S1: { ours: 3, count: 5, warn: 0.05, critical: 0.2 },
   S2: { days: 30 },
 } as const
 
@@ -60,8 +60,8 @@ export type SignalInfo = {
 /** En orden de importancia: así se desempata dentro de un nivel. */
 export const SIGNALS: Record<SignalId, SignalInfo> = {
   X2: { title: "Leads calientes ignorados", tier: 3, solution: "X2", rule: "Claude encontró al menos 2 conversaciones con precio, crédito o visita sin respuesta" },
-  R1: { title: "Tardan o no responden", tier: 3, solution: "bot", rule: "En 7 días: mediana de respuesta de más de 1 h en horario hábil, o 20% de las conversaciones sin respuesta en 24 h" },
-  S1: { title: "Mensajes fallidos", tier: 3, solution: "S1", rule: "5% o más de lo enviado en 7 días no se entregó" },
+  R1: { title: "Tardan o no responden", tier: 3, solution: "bot", rule: "En 7 días: mediana de respuesta de más de 1 h en horario hábil, o 25% de las conversaciones sin respuesta en 24 h" },
+  S1: { title: "Mensajes fallidos", tier: 3, solution: "S1", rule: "En 7 días: 3 fallos por WhatsApp desconectado o falta de saldo, o 5% o más de lo enviado sin entregar" },
   R4: { title: "Un solo intento de contacto", tier: 3, solution: "seguimiento", rule: "De los leads de hace 8 a 21 días que no contestaron, a 60% o más se les escribió un solo día" },
   R2: { title: "Sin respuesta fuera de horario", tier: 3, solution: "bot", rule: "30% o más de los mensajes llega fuera de horario y espera más de 3 h" },
   L2: { title: "Un origen se apagó", tier: 3, solution: "L2", rule: "Un origen que traía 20 leads o más lleva 7 días en cero y los demás siguen igual" },
@@ -87,7 +87,7 @@ export const SIGNALS: Record<SignalId, SignalInfo> = {
   R3: { title: "Casi todo es automático", tier: 1, solution: "R3", rule: "90% o más de lo que envían es automático" },
   B2: { title: "Piden no ser contactados", tier: 1, solution: "B2", rule: "10 bajas más en 30 días, o 3% o más de quienes escribieron lo pide" },
   B3: { title: "Ganados sin postventa", tier: 1, solution: "B3", rule: "A 60% o más de los ganados nadie les volvió a escribir" },
-  E7: { title: "Embudo mal armado", tier: 1, solution: "embudo", rule: "Más de 12 etapas, o 40% o más sin usar" },
+  E7: { title: "Embudo mal armado", tier: 1, solution: "embudo", rule: "Más de 12 etapas, o 60% o más vacías" },
 }
 
 export type Finding = {
@@ -431,7 +431,7 @@ export function evaluate(r: MaintenanceStats, ctx: SignalContext): Evaluation {
       ]
     },
     T2: () => {
-      if (r.userIds.length < L.T2.users) return "insufficient"
+      if (r.userIds.length < L.T2.users || unknownShare > L.R3.unknown) return "insufficient"
       const idle = r.userIds.filter((id) => !funnel.ownerIds.includes(id) && !m.byUser[id])
       const share = pct(idle.length, r.userIds.length)
       return [
@@ -637,10 +637,24 @@ export function evaluate(r: MaintenanceStats, ctx: SignalContext): Evaluation {
       ]
     },
     S1: () => {
-      const failed = m.failed.meta + m.failed.invalid + m.failed.other
+      const ours = (condition: string, value: number, severity: Finding["severity"], text: string) =>
+        make({
+          condition, value, severity, text, format: "count", base: sent, paragraph: "", audience: "us",
+        })
+      const { disconnected, funds, setup } = m.failed
+      if (disconnected >= L.S1.ours) {
+        return [ours("S1.desconectado", disconnected, "critical", "WhatsApp desconectado: {cifra} mensajes no salieron")]
+      }
+      if (funds >= L.S1.ours) {
+        return [ours("S1.saldo", funds, "critical", "Sin saldo: {cifra} mensajes no salieron")]
+      }
+      if (setup >= L.S1.count) {
+        return [ours("S1.configuracion", setup, "warn", "Una automatización está mal armada: {cifra} mensajes no salieron")]
+      }
+      const failed = Object.values(m.failed).reduce((s, n) => s + n, 0)
       const share = pct(failed, sent)
       if (failed < L.S1.count || share < L.S1.warn * 100) return []
-      const kind = (Object.keys(m.failed) as (keyof typeof m.failed)[]).reduce((a, b) =>
+      const kind = (["meta", "invalid", "other"] as const).reduce((a, b) =>
         m.failed[b] > m.failed[a] ? b : a,
       )
       const why = {
@@ -650,7 +664,7 @@ export function evaluate(r: MaintenanceStats, ctx: SignalContext): Evaluation {
       }[kind]
       return [
         make({
-          condition: "S1",
+          condition: "S1.sin_entregar",
           severity: level(share, L.S1.critical * 100),
           value: share,
           format: "percent",

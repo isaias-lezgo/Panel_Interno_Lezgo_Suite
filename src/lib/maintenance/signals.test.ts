@@ -24,7 +24,7 @@ const healthy = (): MaintenanceStats => ({
   messages: {
     outbound: { person: 100, automatic: 100, unknown: 0 },
     whatsappApi: 200, otherChannels: 0,
-    failed: { meta: 0, invalid: 0, other: 0 },
+    failed: { meta: 0, invalid: 0, disconnected: 0, funds: 0, setup: 0, other: 0 },
     inbound: 100, inboundOffHours: 40,
     waiting: 100, unanswered24h: 0, medianReplyMin: 5, medianOffHoursMin: 10,
     byUser: {
@@ -73,10 +73,10 @@ const cases: [SignalId, Patch, Patch, Patch | null, Partial<SignalContext>?][] =
   ["E5", (r) => { r.funnel.worstStage = { name: "Visita", count: 40, medianDays: 14 } }, (r) => { r.funnel.worstStage = { name: "Visita", count: 40, medianDays: 15 } }, (r) => { r.funnel.open = 19 }],
   ["E6", (r) => { r.closed.lostNoReason = 7 }, (r) => { r.closed.lostNoReason = 8 }, (r) => { r.closed.lost = 9 }],
   ["E7", (r) => { r.funnel.maxStages = 12 }, (r) => { r.funnel.maxStages = 13 }, (r) => { r.funnel.open = 19 }],
-  ["R1", (r) => { r.messages.unanswered24h = 19 }, (r) => { r.messages.unanswered24h = 20 }, (r) => { r.messages.waiting = 14 }],
+  ["R1", (r) => { r.messages.unanswered24h = 24 }, (r) => { r.messages.unanswered24h = 25 }, (r) => { r.messages.waiting = 14 }],
   ["R2", (r) => { r.messages.medianOffHoursMin = 180 }, (r) => { r.messages.medianOffHoursMin = 181 }, (r) => { r.messages.inbound = 29 }],
   ["R3", (r) => { r.messages.outbound = { person: 11, automatic: 89, unknown: 0 } }, (r) => { r.messages.outbound = { person: 10, automatic: 90, unknown: 0 } }, (r) => { r.messages.outbound = { person: 0, automatic: 60, unknown: 40 } }],
-  ["R4", (r) => { r.follow.singleAttempt = 11 }, (r) => { r.follow.singleAttempt = 12 }, (r) => { r.follow.sampled = 9 }],
+  ["R4", (r) => { r.follow.singleAttempt = 11 }, (r) => { r.follow.singleAttempt = 12 }, (r) => { r.follow.sampled = 4 }],
   ["T1", (r) => { r.funnel.unassigned = 29 }, (r) => { r.funnel.unassigned = 30 }, (r) => { r.funnel.open = 19 }],
   ["T2", (r) => { r.userIds = ["u1", "u2", "z"] }, (r) => { r.userIds = ["u1", "u2", "y", "z"] }, (r) => { r.userIds = ["y", "z"] }],
   ["T3", (r) => { r.messages.byUser.u1.medianMin = 60 }, (r) => { r.messages.byUser.u1.medianMin = 61 }, (r) => { r.messages.byUser.u1.replies = 9 }],
@@ -153,6 +153,29 @@ describe("relaciones entre señales", () => {
       { usOnly: true, implementations: [bot()] },
     )
     expect(e.findings.map((f) => f.signal)).toEqual(["S2"])
+  })
+
+  it("un WhatsApp desconectado o sin saldo es grave aunque sean pocos mensajes", () => {
+    expect(found(run((r) => { r.messages.failed.disconnected = 2 }), "S1")).toBeUndefined()
+    expect(found(run((r) => { r.messages.failed.disconnected = 3 }), "S1")).toMatchObject({
+      condition: "S1.desconectado", severity: "critical", audience: "us",
+    })
+    expect(found(run((r) => { r.messages.failed.funds = 3 }), "S1")).toMatchObject({
+      condition: "S1.saldo", severity: "critical", audience: "us",
+    })
+    expect(found(run((r) => { r.messages.failed.setup = 5 }), "S1")).toMatchObject({
+      condition: "S1.configuracion", severity: "warn", audience: "us",
+    })
+  })
+
+  it("un embudo con la mitad de sus etapas vacías es normal; con 60%, no", () => {
+    expect(found(run((r) => { r.funnel.usedStages = 5; r.funnel.totalStages = 10 }), "E7")).toBeUndefined()
+    expect(found(run((r) => { r.funnel.usedStages = 4; r.funnel.totalStages = 10 }), "E7")?.condition).toBe("E7.sin_uso")
+  })
+
+  it("si no se sabe quién manda los mensajes, nadie está inactivo", () => {
+    const e = run((r) => { r.userIds = ["x", "y", "z"]; r.messages.outbound.unknown = 200 })
+    expect(e.insufficient).toContain("T2")
   })
 
   it("lo entregado hace menos de 30 días todavía no se juzga", () => {

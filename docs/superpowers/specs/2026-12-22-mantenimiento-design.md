@@ -44,9 +44,11 @@ Lecturas con la app OAuth en 5 subcuentas de distinto tamaño, solo conteos. Hay
 - **`app` sin `userId` es ambiguo.** En tres de las cinco cuentas son de 92 a
   1,300 mensajes por semana. Puede ser el celular ligado a WhatsApp o un bot
   externo. Contarlo como humano falsearía el tiempo de respuesta.
-- **Fallidos:** traen `status: "failed"` y el motivo en `error`. Los vistos son
-  límites de Meta a mensajes promocionales y números sin WhatsApp; ninguno era
-  una desconexión. Los motivos no se tratan igual.
+- **Fallidos:** traen `status: "failed"` y el motivo en `error`. En la
+  cartera completa aparecieron límites de Meta, números sin WhatsApp, **WhatsApp por
+  QR desconectado** ("is not connected", "No connected instances", "Could not select
+  a WhatsApp number"), **falta de saldo** ("insufficient funds") y plantillas con el
+  archivo equivocado. La desconexión sí se puede detectar.
 - **Oportunidades:** traen `lastStageChangeAt`, `assignedTo`, `source` y, en
   casi todas las perdidas, `lostReasonId`. Varias cuentas tienen cero ganadas.
 - **Contacto sin oportunidad:** `POST /contacts/search` trae `opportunities`.
@@ -124,23 +126,23 @@ primera lectura completa. "Grave" se ordena antes que "alerta".
 | E4 | Contactos sin oportunidad | ≥ 40 % de los contactos de 30 días; grave ≥ 80 % | Crear la oportunidad en automático |
 | E5 | Etapa que atora | Una etapa intermedia junta ≥ 40 % y su mediana ahí es > 14 días | Revisar qué falta en ese paso |
 | E6 | Perdidos sin motivo | ≥ 40 % de las perdidas (base: 10) | Motivo obligatorio |
-| E7 | Embudo mal armado | Más de 12 etapas, o ≥ 40 % de las etapas sin ninguna oportunidad en 90 días | Rediseñarlo |
+| E7 | Embudo mal armado | Más de 12 etapas, o ≥ 60 % de las etapas vacías | Rediseñarlo |
 
 **Respuesta** (mensajes de 7 días)
 
 | Id | Señal | Regla | Recomendación |
 |---|---|---|---|
-| R1 | Tardan o no responden | Primera respuesta de cualquier tipo: mediana > 60 min en horario hábil, o ≥ 20 % de las conversaciones sin respuesta en 24 h; grave: 4 h o 40 % (base: 15) | IA o respuesta automática |
+| R1 | Tardan o no responden | Primera respuesta de cualquier tipo: mediana > 60 min en horario hábil, o ≥ 25 % de las conversaciones sin respuesta en 24 h; grave: 4 h o 40 % (base: 15) | IA o respuesta automática |
 | R2 | Sin respuesta fuera de horario | ≥ 30 % de los mensajes llegan fuera de horario y su mediana de respuesta es > 3 h | Bot fuera de horario |
 | R3 | Casi todo es automático | ≥ 90 % de lo enviado es `workflow` o `ai`. No se juzga si más de 30 % es ambiguo | Seguimiento personal |
-| R4 | Un solo intento | De 30 contactos creados hace 8 a 21 días que no contestaron, ≥ 60 % recibió mensajes en un solo día o ninguno | Secuencia de seguimiento |
+| R4 | Un solo intento | De 30 contactos creados hace 8 a 21 días que no contestaron, ≥ 60 % recibió mensajes en un solo día o ninguno (base: 5 sin contestar) | Secuencia de seguimiento |
 
 **Equipo**
 
 | Id | Señal | Regla | Recomendación |
 |---|---|---|---|
 | T1 | Leads sin asesor o en uno solo | ≥ 30 % sin asignar; o ≥ 80 % en una persona habiendo 3 usuarios o más | Reparto automático |
-| T2 | Usuarios sin actividad | ≥ 50 % de los usuarios sin leads asignados ni mensajes (mínimo 3 usuarios) | Capacitación |
+| T2 | Usuarios sin actividad | ≥ 50 % de los usuarios sin leads asignados ni mensajes (mínimo 3 usuarios; no se juzga si más de 30 % de lo enviado es ambiguo) | Capacitación |
 | T3 | Asesor rezagado | Su mediana es el triple de la del equipo y > 60 min; 10 respuestas o más por asesor y 2 asesores o más | Capacitarlo o ajustar el reparto |
 
 **Citas y herramientas** (30 días)
@@ -179,7 +181,7 @@ cuenta.
 
 | Id | Señal | Regla | Recomendación |
 |---|---|---|---|
-| S1 | Mensajes fallidos | ≥ 5 % de lo enviado y 5 o más; grave ≥ 20 % | Según el motivo: límite de Meta → bajar promociones; número sin WhatsApp → limpiar base; otro → revisarlo nosotros |
+| S1 | Mensajes fallidos | Grave y nos toca: 3 fallos o más por WhatsApp desconectado, o por falta de saldo. Alerta y nos toca: 5 por una automatización mal armada. Si no, ≥ 5 % de lo enviado y 5 o más; grave ≥ 20 % | Reconectar, recargar o corregir nosotros; límite de Meta → bajar promociones; número sin WhatsApp → limpiar base |
 | S2 | Pagaron algo que no usan | Implementación en producción, sin cambios hace más de 30 días y sin rastro en 7 días: su nombre o un punto marcado menciona bot, IA o automatización y no hay mensajes `workflow` ni `ai`; o tiene "WhatsApp API" marcado y no hay mensajes `TYPE_WHATSAPP` | Sesión de reactivación |
 
 S2 solo afirma esos dos casos y siempre es alerta. El panel no guarda cuándo
@@ -214,7 +216,8 @@ Las señales se dividen en dos:
 - **Para el cliente:** tandas de **hasta 3 recomendaciones en un solo mensaje**,
   por cliente aunque tenga varias subcuentas: le llega a una persona. El texto
   nombra la subcuenta si hay más de una.
-- **Nos toca a nosotros:** X4, S1 por motivo desconocido y S2. No generan mensaje
+- **Nos toca a nosotros:** X4, S2 y S1 cuando es desconexión, saldo, una automatización mal
+  armada o un motivo desconocido. No generan mensaje
   al cliente; ofrecen "Crear pendiente", que usa el alta de pendientes actual.
 
 **Las 29 se revisan siempre.** Las 24 de reglas, cada madrugada; las 5 de

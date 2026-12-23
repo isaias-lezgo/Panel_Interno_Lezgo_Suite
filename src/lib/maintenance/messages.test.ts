@@ -114,9 +114,15 @@ describe("summarizeMessages", () => {
         failed("In order to maintain a healthy ecosystem engagement, the message failed"),
         failed("Receiver does not have a active WhatsApp account"),
         failed("Contact has no phone number or WhatsApp ID to send to"),
+        failed("<p>Message Undeliverable - Unable to deliver message."),
+        failed('Error 104: WhatsApp number 52 is not connected.'),
+        failed("Error 101: No connected instances found!"),
+        failed("Error 106: Could not select a WhatsApp number to send the message!"),
+        failed("Location has insufficient funds"),
+        failed("You provided application/pdf. Please share a link containing image/png"),
         failed({ message: "token expired" }),
       ]).failed,
-    ).toEqual({ meta: 1, invalid: 2, other: 1 })
+    ).toEqual({ meta: 1, invalid: 3, disconnected: 3, funds: 1, setup: 1, other: 1 })
   })
 
   it("cuenta contactos, canales y a quien pide que no le escriban", () => {
