@@ -472,8 +472,15 @@ leyendo pláticas. El diseño, con umbrales y porqués, está en
 - **Lectura** (`sync.ts`): `mantenimiento-de-cuentas` de Vercel llama a
   `/api/clientes/mantenimiento/cron` a las 5:00, 5:10 y 5:20 am; cada llamada
   lee solo las subcuentas sin foto de hoy, porque la cartera no siempre cabe en
-  una. `location_maintenance_snapshots` guarda conteos y medianas, **nunca el
-  texto de un mensaje ni datos de un lead**; los hallazgos se deducen al mostrar.
+  una. `location_maintenance_snapshots` guarda conteos, medianas y los ejemplos de
+  abajo, **nunca el texto de un mensaje, un teléfono ni un correo**; los hallazgos
+  se deducen al mostrar.
+- **Ejemplos** (`examples.ts`): cada hallazgo dice a quién le pasó, hasta tres
+  contactos con nombre y enlace, en la descripción y en el mensaje. Los anota la
+  misma regla que cuenta (`Collect`): si agregas una señal, anota ahí también. De
+  un contacto solo se guardan nombre e id. Un nombre lo escribe un desconocido:
+  pasa por `cleanName`, que descarta enlaces, correos y teléfonos. Lo que es una
+  ausencia (ninguna cita, ningún cierre) no lleva ejemplo.
 - **Tandas** (`batch.ts`): un mensaje lleva los 3 hallazgos con más puntos y la
   siguiente tanda se abre a los 7 días. "Ya lo mandé" y "Descartar" viven en
   `maintenance_actions`; `followup.ts` compara después y dice si mejoró. Lo que
@@ -486,15 +493,20 @@ leyendo pláticas. El diseño, con umbrales y porqués, está en
   `canJudge`: perder la base no es "Resuelto". A quien ya tiene una implementación
   con bot no se le ofrece otro (`hasAutomation`). "Recientes" son las oportunidades
   creadas en 90 días, que es lo que se lee: el cliente ve más en su cuenta. Una
-  llamada entrante no cuenta como mensaje sin contestar.
+  llamada entrante no cuenta como mensaje sin contestar, ni lo de un contacto ya
+  borrado: GHL sigue entregando sus mensajes (`dropDeleted`).
 - Mientras un punto espera resultado, esa subcuenta no recibe otro con la misma
   solución (`solution` en `SIGNALS`): sería pedir lo mismo con otras palabras.
 - **En arranque y zombis** solo muestran lo que nos toca a nosotros.
 - **Revisión de Claude** (`review-store.ts`): una tarea en la nube a las 6:00 am
   usa `maintenance_queue`, `maintenance_account` y `save_maintenance_review` del
-  MCP; su instrucción está en `docs/mantenimiento-tarea.md`. La muestra va de GHL
+  MCP; su instrucción está en `docs/mantenimiento-tarea.md` y vive copiada en la
+  tarea: si cambias una, cambia la otra. La muestra va de GHL
   a Claude sin guardarse y sin teléfonos, correos, enlaces ni nombres conocidos
-  (`redact` en `sample.ts`; uno escrito a media frase puede escaparse). El código
+  (`redact` en `sample.ts`; uno escrito a media frase puede escaparse). Claude cita
+  conversaciones y el panel les pone el nombre. Lo que nota y ninguna señal cubre,
+  como pláticas personales, va en `observations`: sale en "Claude también notó",
+  nunca en un mensaje, y se guarda en `signals` con id `nota`. El código
   hace cumplir lo demás: solo se citan pláticas entregadas, el conteo lo hace el
   panel y un párrafo con dígitos se rechaza (`{cifra}` se llena al mostrar).
 - Lo que aprendimos de la API el 22 de diciembre de 2026: `source` del mensaje
@@ -504,6 +516,9 @@ leyendo pláticas. El diseño, con umbrales y porqués, está en
   de ahí se sabe que un WhatsApp está desconectado o sin saldo. `/workflows/`
   responde 401 con la app. Con muchas lecturas seguidas GHL contesta 429 desde su
   buscador: esa subcuenta no guarda foto y la siguiente llamada la reintenta.
+  Hasta 100 contactos se leen en una llamada con `POST /contacts/search` y el
+  filtro `{ field: "id", operator: "eq", value: [ids] }`; los borrados no vienen, y
+  una lista vacía devuelve a todos.
 - Las tres tablas se crearon con `drizzle/mantenimiento.sql`, idénticas al esquema.
   El diagnóstico y las notas de Claude sí se guardan: solo la instrucción de la
   tarea evita que traigan un nombre.
@@ -816,7 +831,7 @@ pnpm build        # build de producción
 pnpm start        # sirve el build
 pnpm typecheck    # tsc --noEmit
 pnpm lint         # eslint
-pnpm test         # vitest, 51 archivos: Stripe y cobranza, clientes, filtros, uso de cuentas, mantenimiento, entregas, pendientes, Lezgo IA, ritmo de GHL, hora, reintento y sesión
+pnpm test         # vitest, 52 archivos: Stripe y cobranza, clientes, filtros, uso de cuentas, mantenimiento, entregas, pendientes, Lezgo IA, ritmo de GHL, hora, reintento y sesión
 pnpm db:push      # aplica el esquema a Neon — interactivo, necesita TTY
 pnpm db:generate  # escribe el SQL de la migración en drizzle/
 pnpm db:seed      # carga src/data/demo.ts en Neon — VACÍA las tablas primero

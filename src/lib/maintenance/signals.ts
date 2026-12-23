@@ -2,7 +2,8 @@ import { findImports, shiftDay } from "@/lib/clients/usage"
 import { plain } from "@/lib/mcp/answer"
 
 import { NO_SOURCE } from "./crm"
-import { median, type FailureKind } from "./messages"
+import { idleUsers } from "./examples"
+import { mainFailure, median } from "./messages"
 import type { MaintenanceStats } from "./reading"
 
 /**
@@ -500,8 +501,7 @@ export function evaluate(r: MaintenanceStats, ctx: SignalContext): Evaluation {
     },
     T2: () => {
       if (r.userIds.length < L.T2.users || unknownShare > L.R3.unknown) return "insufficient"
-      const active = new Set([...funnel.ownerIds, ...Object.keys(m.byUser), ...(r.activeUserIds ?? [])])
-      const idle = r.userIds.filter((id) => !active.has(id))
+      const idle = idleUsers(r)
       const share = pct(idle.length, r.userIds.length)
       return [
         share >= L.T2.warn * 100 &&
@@ -734,8 +734,7 @@ export function evaluate(r: MaintenanceStats, ctx: SignalContext): Evaluation {
       const failed = Object.values(m.failed).reduce((s, n) => s + n, 0)
       const share = pct(failed, sent)
       if (failed < L.S1.count || share < L.S1.warn * 100) return []
-      const kinds = Object.keys(m.failed) as FailureKind[]
-      const kind = kinds.reduce((a, b) => (m.failed[b] > m.failed[a] ? b : a))
+      const kind = mainFailure(m.failed)
       const why = {
         meta: "WhatsApp frenó los promocionales",
         invalid: "números sin WhatsApp",

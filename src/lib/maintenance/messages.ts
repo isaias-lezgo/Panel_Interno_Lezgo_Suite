@@ -1,9 +1,11 @@
 import type { GhlMessage } from "@/lib/ghl/client"
 import { plain } from "@/lib/mcp/answer"
 
+import { noCollect, type Collect } from "./examples"
+
 /**
  * Los mensajes de una semana, en números. De aquí no sale ningún texto: lo que
- * se guarda en Neon son conteos y medianas.
+ * se guarda en Neon son conteos, medianas y a quién le pasó (`examples.ts`).
  */
 
 export type Sender = "lead" | "person" | "automatic" | "unknown"
@@ -116,10 +118,17 @@ function failureKind(error: unknown): FailureKind {
   return "other"
 }
 
+/** El motivo más común. */
+export function mainFailure(failed: MessageStats["failed"]): FailureKind {
+  const kinds = Object.keys(failed) as FailureKind[]
+  return kinds.reduce((a, b) => (failed[b] > failed[a] ? b : a))
+}
+
 export function summarizeMessages(
   messages: GhlMessage[],
   timezone: string,
   now: number,
+  collect: Collect = noCollect,
 ): MessageStats {
   const stats: MessageStats = {
     outbound: { person: 0, automatic: 0, unknown: 0 },
@@ -152,13 +161,20 @@ export function summarizeMessages(
       if (!isBusinessTime(m.dateAdded, timezone)) stats.inboundOffHours++
       const who = m.contactId ?? thread
       writers.add(who)
-      if (isOptOut(m.body)) optOuts.add(who)
+      if (isOptOut(m.body)) {
+        optOuts.add(who)
+        collect("B2.piden", m.contactId, Date.parse(m.dateAdded), m.dateAdded)
+      }
       continue
     }
     stats.outbound[senderOf(m) as "person" | "automatic" | "unknown"]++
     if (m.messageType === "TYPE_WHATSAPP") stats.whatsappApi++
     else stats.otherChannels++
-    if (m.status === "failed") stats.failed[failureKind(m.error)]++
+    if (m.status === "failed") {
+      const kind = failureKind(m.error)
+      stats.failed[kind]++
+      collect(`S1.${kind}`, m.contactId, Date.parse(m.dateAdded), m.dateAdded)
+    }
   }
 
   const inHours: number[] = []
@@ -171,7 +187,9 @@ export function summarizeMessages(
     let anyone: string | null = null
     let person: string | null = null
     let decided = false
-    let missed = false
+    /** Desde cuándo esperaba el que pasó de un día. */
+    let missed: string | null = null
+    const contactId = ordered.find((m) => m.contactId)?.contactId
 
     for (const m of ordered) {
       const at = Date.parse(m.dateAdded)
@@ -184,9 +202,11 @@ export function summarizeMessages(
       if (m.status === "failed") continue
       if (anyone) {
         const wait = at - Date.parse(anyone)
-        ;(isBusinessTime(anyone, timezone) ? inHours : offHours).push(wait / 60_000)
+        const working = isBusinessTime(anyone, timezone)
+        ;(working ? inHours : offHours).push(wait / 60_000)
+        collect(working ? "R1.mediana" : "R2", contactId, wait, anyone)
         decided = true
-        if (wait > DAY) missed = true
+        if (wait > DAY) missed = anyone
         anyone = null
       }
       if (senderOf(m) === "person" && m.userId) {
@@ -198,9 +218,15 @@ export function summarizeMessages(
       }
     }
     // Lo que entró hace menos de un día todavía se puede contestar a tiempo.
-    if (anyone && now - Date.parse(anyone) >= DAY) decided = missed = true
+    if (anyone && now - Date.parse(anyone) >= DAY) {
+      decided = true
+      missed = anyone
+    }
     if (decided) stats.waiting++
-    if (missed) stats.unanswered24h++
+    if (missed) {
+      stats.unanswered24h++
+      collect("R1.sin_respuesta", contactId, Date.parse(missed), missed)
+    }
   }
 
   stats.medianReplyMin = median(inHours)

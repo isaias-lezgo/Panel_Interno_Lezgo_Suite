@@ -71,7 +71,7 @@ describe("summarizeFunnel", () => {
   it("sin oportunidades no inventa nada, y un embudo sin uso no infla etapas", () => {
     expect(summarizeFunnel([], [pipe("a")], now)).toEqual({
       open: 0, unassigned: 0, stale21d: 0, firstStageOld: 0, topOwnerShare: null, ownerIds: [],
-      worstStage: null, firstStageName: null, maxStages: 0, usedStages: 0, totalStages: 0,
+      worstStage: null, firstStageName: null, unusedStages: [], maxStages: 0, usedStages: 0, totalStages: 0,
     })
   })
 })

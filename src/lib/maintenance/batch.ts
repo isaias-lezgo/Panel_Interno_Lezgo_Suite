@@ -1,6 +1,7 @@
 import { shiftDay } from "@/lib/clients/usage"
 import { mexicoDay } from "@/lib/time"
 
+import { withExamples, type Example } from "./examples"
 import type { Action, Outcome } from "./followup"
 import { formatValue, SIGNALS, type Finding, type SignalId } from "./signals"
 
@@ -13,7 +14,12 @@ const DISMISSED_DAYS = 60
 /** Con resultado, la misma señal descansa antes de volver a proponerse. */
 const REST_DAYS = 30
 
-export type LocatedFinding = Finding & { locationId: string; locationName: string }
+export type LocatedFinding = Finding & {
+  locationId: string
+  locationName: string
+  /** A quién le pasó. Los de Claude pueden ser más de tres. */
+  examples?: Example[]
+}
 
 /** El envío con su resultado y el día en que se supo. */
 export type FollowUp = {
@@ -93,7 +99,7 @@ export function buildMessage(
     const all = f.format === "percent" && f.value >= 100 ? f.whole : undefined
     const text = (paragraphs[findingKey(f)] ?? all ?? f.paragraph).replaceAll("{cifra}", formatValue(f))
     const where = multiLocation ? `${f.locationName}: ` : ""
-    return `${items.length > 1 ? `${i + 1}. ` : ""}${where}${text}`
+    return `${items.length > 1 ? `${i + 1}. ` : ""}${where}${withExamples(text, f.condition, f.examples)}`
   })
   return [
     `Hola, ${again ? "seguimos revisando" : "revisamos"} tu cuenta y vimos ${(again ? MORE : COUNT)[items.length]} ayudar a vender más:`,
