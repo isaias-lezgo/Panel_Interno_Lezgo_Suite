@@ -97,6 +97,8 @@ export async function syncBoardPendings(items: BoardItem[]) {
       done: result.done,
       doneAt: result.done ? (row?.doneAt ?? now) : null,
       bucket: result.bucket,
+      prompt:
+        item.prompt === undefined ? (row?.prompt ?? null) : item.prompt.trim() || null,
       createdAt: row?.createdAt ?? item.createdAt ?? now,
       board: { ...said, ...(row?.board?.deleted ? { deleted: true } : {}) },
     })
@@ -116,6 +118,7 @@ export async function syncBoardPendings(items: BoardItem[]) {
           done: sql`excluded.done`,
           doneAt: sql`excluded.done_at`,
           bucket: sql`excluded.bucket`,
+          prompt: sql`excluded.prompt`,
           board: sql`excluded.board`,
         },
       })

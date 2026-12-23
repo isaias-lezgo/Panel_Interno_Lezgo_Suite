@@ -296,7 +296,12 @@ su renglón. El filtro se recuerda en la cookie `pendientes_tab` (`todo:isaias`
 o `isaias`, `src/lib/pendings/view.ts`), que lee el servidor para no
 parpadear; la persona de esa cookie es la que propone la caja de alta en
 "Todo". La caja recuerda la subcuenta y el cuándo entre un pendiente y el
-siguiente. Marcar hecho no borra: el renglón se tacha y baja al pie de su
+siguiente. Cada pendiente abierto lleva un botón que copia un prompt para
+pegarlo en Claude (`prompt-button.tsx`): `prompt` guarda solo qué se necesita y
+`src/lib/pendings/prompt.ts` le pone los datos y las reglas (pedir visto bueno,
+ofrecer cerrarlo). Sin nada guardado el botón dice "Generar" y sale con una
+petición general. Lo guardan el tablero de Claude, por `sync_board_pendings`, y
+`create_pending`/`update_pending` del MCP. Marcar hecho no borra: el renglón se tacha y baja al pie de su
 columna, y la casilla "Ocultar hechos", marcada por defecto, los esconde. No
 se editan: se borran y se vuelven a escribir. El reparto corre en el
 navegador, para que marcar o mover uno se vea al instante; el nombre de la

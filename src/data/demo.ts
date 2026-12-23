@@ -266,6 +266,7 @@ const pending = (
   doneAt: string | null = null,
   owner: PendingOwner = "isaias",
   bucket: PendingBucket = "semana",
+  prompt: string | null = null,
 ): Pending => ({
   id,
   body,
@@ -274,6 +275,7 @@ const pending = (
   ghlLocationName: location?.[1] ?? null,
   done: doneAt !== null,
   bucket,
+  prompt,
   doneAt,
   createdAt,
 })
@@ -283,7 +285,7 @@ const veloz: [string, string] = ["loc_Vz8Lp3Rq", "Veloz Auto Group"]
 const cascade: [string, string] = ["loc_Cs4Rf7Wn", "Cascade Roofing Co."]
 
 export const pendings: Pending[] = [
-  pending("pd_001", "Mandar el snapshot de citas a revisión", northgate, "2026-09-18T15:20:00.000Z", null, "isaias", "hoy"),
+  pending("pd_001", "Mandar el snapshot de citas a revisión", northgate, "2026-09-18T15:20:00.000Z", null, "isaias", "hoy", "Revisa el snapshot de citas y dime si está listo para mandarse o qué le falta."),
   pending("pd_002", "Revisar por qué el número de WhatsApp no manda", northgate, "2026-09-21T11:05:00.000Z", null, "juan-carlos"),
   pending("pd_003", "Capacitar a recepción en el calendario", northgate, "2026-09-22T09:40:00.000Z", null, "isaias", "espera"),
   pending("pd_004", "Pedir el logo en vectores", northgate, "2026-09-17T18:00:00.000Z", "2026-09-21T16:30:00.000Z"),

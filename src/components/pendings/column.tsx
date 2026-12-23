@@ -3,6 +3,7 @@
 import { useState } from "react"
 import { ArrowRightLeftIcon, Trash2Icon } from "lucide-react"
 
+import { PromptButton } from "@/components/pendings/prompt-button"
 import { StatusChip } from "@/components/signal/status-chip"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -245,6 +246,15 @@ function Row({
           <Trash2Icon />
         </Button>
       </div>
+      {!pending.done && (
+        <div className="mt-1.5 pl-7">
+          <PromptButton
+            pending={pending}
+            account={pending.ghlLocationId ? account : null}
+            disabled={draft}
+          />
+        </div>
+      )}
     </li>
   )
 }

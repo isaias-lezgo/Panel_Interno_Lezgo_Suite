@@ -13,6 +13,7 @@ import {
 import { answer } from "@/lib/mcp/answer"
 import { BUCKET_IDS } from "@/lib/pendings/buckets"
 import { PENDING_OWNERS, type PendingOwner } from "@/lib/pendings/owners"
+import { PROMPT_MAX } from "@/lib/pendings/prompt"
 import { createPending, PENDING_MAX, updatePending } from "@/lib/pendings/write"
 
 /**
@@ -41,11 +42,18 @@ export function registerWrites(server: McpServer) {
           .enum(BUCKET_IDS)
           .optional()
           .describe("Cuándo toca: hoy, semana (por defecto) o espera (depende del cliente)."),
+        prompt: z
+          .string()
+          .max(PROMPT_MAX)
+          .optional()
+          .describe("Qué se le pediría a Claude para avanzarlo, si puede ayudar. Sale en el botón del pendiente."),
       }),
       annotations: ADD,
     },
-    ({ text, owner, subaccountId, bucket }) =>
-      answer(() => createPending({ body: text, owner, locationId: subaccountId ?? null, bucket })),
+    ({ text, owner, subaccountId, bucket, prompt }) =>
+      answer(() =>
+        createPending({ body: text, owner, locationId: subaccountId ?? null, bucket, prompt }),
+      ),
   )
 
   server.registerTool(
@@ -53,15 +61,21 @@ export function registerWrites(server: McpServer) {
     {
       title: "Cerrar o mover pendiente",
       description:
-        "Marca un pendiente como hecho o lo reabre, y cambia cuándo toca: hoy, semana o espera (depende del cliente). El id sale de list_pendings. Si vino del tablero de Claude, cerrarlo o reabrirlo llega allá en su siguiente sincronización; moverlo no.",
+        "Marca un pendiente como hecho o lo reabre, cambia cuándo toca (hoy, semana o espera, que depende del cliente) y guarda su prompt para Claude. El id sale de list_pendings. Si vino del tablero de Claude, cerrarlo o reabrirlo llega allá en su siguiente sincronización; moverlo no, y su prompt lo escribe el tablero.",
       inputSchema: z.object({
         id: z.string().min(1),
         done: z.boolean().optional(),
         bucket: z.enum(BUCKET_IDS).optional(),
+        prompt: z
+          .string()
+          .max(PROMPT_MAX)
+          .optional()
+          .describe("Lo que se le pediría a Claude para avanzarlo. Vacío lo quita."),
       }),
       annotations: SET,
     },
-    ({ id, done, bucket }) => answer(() => updatePending(id, { done, bucket })),
+    ({ id, done, bucket, prompt }) =>
+      answer(() => updatePending(id, { done, bucket, prompt })),
   )
 
   server.registerTool(

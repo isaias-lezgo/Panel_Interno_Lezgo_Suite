@@ -215,6 +215,7 @@ export const implementationContacts = pgTable(
  * `owner` es la pestaña en la que vive (`src/lib/pendings/owners.ts`).
  * `bucket` es cuándo toca (`src/lib/pendings/buckets.ts`). Reemplazó a
  * `not_urgent`, que sigue en Neon pero ya no se lee.
+ * `prompt` es lo que se le pediría a Claude (`src/lib/pendings/prompt.ts`).
  * `board` solo existe en los que vienen del tablero de Claude: lo último que
  * dijo el tablero, para saber quién cambió qué (`src/lib/pendings/board.ts`).
  */
@@ -226,6 +227,7 @@ export const pendings = pgTable("pendings", {
   ghlLocationName: text("ghl_location_name"),
   done: boolean("done").notNull().default(false),
   bucket: text("bucket").$type<PendingBucket>().notNull().default("semana"),
+  prompt: text("prompt"),
   doneAt: timestamp("done_at", { withTimezone: true, mode: "string" }),
   createdAt: timestamp("created_at", { withTimezone: true, mode: "string" })
     .notNull()

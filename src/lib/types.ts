@@ -360,6 +360,8 @@ export type Pending = {
   done: boolean
   /** Cuándo toca: para hoy, esta semana o esperando respuesta. */
   bucket: PendingBucket
+  /** Lo que se le pediría a Claude; `null` si nadie lo ha escrito. */
+  prompt: string | null
   /** ISO con zona, `null` mientras siga abierto. */
   doneAt: string | null
   /** ISO con zona. */

@@ -16,6 +16,7 @@ import { registerWrites } from "@/lib/mcp/writes"
 import { BOARD_GROUPS } from "@/lib/pendings/board"
 import { syncBoardPendings } from "@/lib/pendings/board-sync"
 import { bucketName } from "@/lib/pendings/buckets"
+import { PROMPT_MAX } from "@/lib/pendings/prompt"
 import { groupPendings } from "@/lib/pendings/group"
 import { ownerName, PENDING_OWNERS, type PendingOwner } from "@/lib/pendings/owners"
 import {
@@ -100,7 +101,7 @@ export function registerPanelTools(server: McpServer) {
     {
       title: "Pendientes del panel",
       description:
-        "Los pendientes abiertos del panel, agrupados por subcuenta; when dice si es para hoy, esta semana o espera respuesta. fromBoard = viene del tablero de Claude; los demás los escribió el equipo en el panel.",
+        "Los pendientes abiertos del panel, agrupados por subcuenta; when dice si es para hoy, esta semana o espera respuesta. hasPrompt = ya tiene guardado su prompt para Claude. fromBoard = viene del tablero de Claude; los demás los escribió el equipo en el panel.",
       inputSchema: z.object({
         owner: z
           .enum(PENDING_OWNERS.map((o) => o.id) as [PendingOwner, ...PendingOwner[]])
@@ -121,6 +122,7 @@ export function registerPanelTools(server: McpServer) {
             owner: ownerName(p.owner),
             when: bucketName(p.bucket),
             createdAt: p.createdAt,
+            hasPrompt: Boolean(p.prompt),
             fromBoard: p.id.startsWith("tb_"),
           })),
         }))
@@ -132,7 +134,7 @@ export function registerPanelTools(server: McpServer) {
     {
       title: "Sincronizar el tablero de pendientes",
       description:
-        "Pasa al panel los pendientes del tablero \"Pendientes de Operaciones\". Manda los que cambiaron, o todos los vigentes; repetirlo no duplica. Campos del tablero: client=cliente, text=texto, group=grupo, done=(estado es \"hecho\"), createdAt=creado. Los de grupo \"claude\" se ignoran. Devuelve updateBoard: los que se cerraron o reabrieron en el panel y hay que escribir en el tablero con ese `done`.",
+        "Pasa al panel los pendientes del tablero \"Pendientes de Operaciones\". Manda los que cambiaron, o todos los vigentes; repetirlo no duplica. Campos del tablero: client=cliente, text=texto, group=grupo, done=(estado es \"hecho\"), createdAt=creado, prompt=prompt (si lo tiene). Los de grupo \"claude\" se ignoran. Devuelve updateBoard: los que se cerraron o reabrieron en el panel y hay que escribir en el tablero con ese `done`.",
       inputSchema: z.object({
         items: z
           .array(
@@ -143,6 +145,11 @@ export function registerPanelTools(server: McpServer) {
               group: z.enum(BOARD_GROUPS),
               done: z.boolean(),
               createdAt: z.iso.datetime({ offset: true }).optional(),
+              prompt: z
+                .string()
+                .max(PROMPT_MAX)
+                .optional()
+                .describe("Lo que se le pediría a Claude. Sin él se conserva el que haya; vacío lo quita."),
             }),
           )
           .max(300),

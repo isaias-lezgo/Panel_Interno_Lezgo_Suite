@@ -47,6 +47,7 @@ const draft = (
   ghlLocationName: location?.name ?? null,
   done: false,
   bucket,
+  prompt: null,
   doneAt: null,
   createdAt: new Date().toISOString(),
 })

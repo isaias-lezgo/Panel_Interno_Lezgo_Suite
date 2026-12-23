@@ -11,6 +11,7 @@ const pending = (p: Partial<Pending> & { id: string }): Pending => ({
   ghlLocationName: null,
   done: false,
   bucket: "semana",
+  prompt: null,
   doneAt: null,
   createdAt: "2026-12-20T18:00:00.000Z",
   ...p,

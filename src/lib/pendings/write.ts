@@ -28,6 +28,8 @@ export type NewPending = {
   locationId: string | null
   /** Cuándo toca; sin él, esta semana. */
   bucket?: PendingBucket
+  /** Lo que se le pediría a Claude. */
+  prompt?: string
 }
 
 /**
@@ -69,20 +71,21 @@ export async function createPending(
     body,
     owner: input.owner,
     bucket,
+    prompt: input.prompt?.trim() || null,
     ghlLocationId,
     ghlLocationName,
   })
   return { ok: true, id }
 }
 
-/** Marca hecho o reabre, y cambia cuándo toca. Lo que no llega no cambia. */
+/** Marca hecho o reabre, cambia cuándo toca y guarda el prompt para Claude. Lo que no llega no cambia. */
 export async function updatePending(
   id: string,
-  change: { done?: boolean; bucket?: PendingBucket },
+  change: { done?: boolean; bucket?: PendingBucket; prompt?: string },
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   if (!db) return { ok: false, error: NO_DB }
-  const { done, bucket } = change
-  if (done === undefined && bucket === undefined) {
+  const { done, bucket, prompt } = change
+  if (done === undefined && bucket === undefined && prompt === undefined) {
     return { ok: false, error: "No hay nada que cambiar." }
   }
   if (bucket !== undefined && !isPendingBucket(bucket)) {
@@ -101,6 +104,7 @@ export async function updatePending(
         ? {}
         : { done, doneAt: done ? (current.doneAt ?? new Date().toISOString()) : null }),
       ...(bucket === undefined ? {} : { bucket }),
+      ...(prompt === undefined ? {} : { prompt: prompt.trim() || null }),
     })
     .where(eq(table.id, id))
   return { ok: true }

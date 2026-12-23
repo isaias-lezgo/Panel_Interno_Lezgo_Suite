@@ -33,6 +33,8 @@ export type BoardItem = {
   group: BoardGroup
   done: boolean
   createdAt?: string
+  /** Sin él no se toca el que ya haya; vacío lo quita. */
+  prompt?: string
 }
 
 export const boardRowId = (id: string) => `tb_${id}`
