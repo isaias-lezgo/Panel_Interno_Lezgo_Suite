@@ -2,6 +2,7 @@ import { shiftDay } from "@/lib/clients/usage"
 import { mexicoDay } from "@/lib/time"
 
 import type { FollowUp, LocatedFinding } from "./batch"
+import type { Example } from "./examples"
 import type { Action, SignalDay } from "./followup"
 import type { PartialRead, MaintenanceStats } from "./reading"
 import { canJudge, evaluate, type SignalContext, type SignalId } from "./signals"
@@ -18,6 +19,8 @@ export type MaintenanceLocation = {
   /** El diagnóstico de Claude y su día; `null` sin revisión vigente. */
   summary: string | null
   reviewedDay: string | null
+  /** Lo que Claude notó aparte de las señales, con sus conversaciones. */
+  observations: { text: string; examples: Example[] }[]
 }
 
 export type MaintenanceRow = {
@@ -38,8 +41,8 @@ export type MaintenanceRow = {
   ours: LocatedFinding[]
   /** Todos los hallazgos, de lo más importante a lo menos. */
   all: LocatedFinding[]
-  /** Por `findingKey`: contactos de las conversaciones citadas y la nota. */
-  evidence: Record<string, { contactIds: string[]; note: string }>
+  /** Por `findingKey`: lo que Claude anotó de las conversaciones citadas. */
+  notes: Record<string, string>
   followUps: FollowUp[]
 }
 

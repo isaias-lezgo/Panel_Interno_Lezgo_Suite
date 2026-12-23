@@ -11,9 +11,10 @@ import { getMaintenanceBoard, listClientRows } from "@/lib/repository"
 import { mexicoDay } from "@/lib/time"
 
 import { senderOf, type Sender } from "./messages"
+import { nameOfContact } from "./examples"
 import { validateReview, type ReviewInput } from "./review"
 import { isActivity, pickSample, redact } from "./sample"
-import { readMessages } from "./sync"
+import { dropDeleted, readContactsById, readMessages } from "./sync"
 
 /**
  * La ida y vuelta con Claude. Las conversaciones salen de GHL hacia Claude sin
@@ -46,8 +47,10 @@ export async function buildSample(locationId: string): Promise<SampleThread[] | 
   if (!db) return null
   const client = new GhlClient(await locationToken(locationId), locationId)
   const read = createPacedReader()
-  const [{ messages }, { users }] = await Promise.all([
-    readMessages(client, read, new Date(Date.now() - 7 * DAY).toISOString(), READ_BUDGET_MS),
+  const [{ messages, contacts: writers }, { users }] = await Promise.all([
+    readMessages(client, read, new Date(Date.now() - 7 * DAY).toISOString(), READ_BUDGET_MS).then(
+      (r) => dropDeleted(client, read, r.messages),
+    ),
     read(() => ghl.searchUsers({ companyId: LEZGO_COMPANY_ID, locationId, limit: 100 })),
   ])
   // Con la revisión de hoy ya guardada se entrega la misma muestra: una nueva
@@ -59,21 +62,13 @@ export async function buildSample(locationId: string): Promise<SampleThread[] | 
     .where(and(eq(table.ghlLocationId, locationId), eq(table.day, today)))
   const reviewed = saved?.reviewedAt ? saved : null
   const sample = reviewed?.sample ?? pickSample(messages, Date.now())
-  // Sin el nombre del contacto no se puede quitar: esa conversación no sale.
-  const contacts = await Promise.all(
-    sample.map(async (s) => {
-      if (!s.contactId) return null
-      try {
-        return (await read(() => client.getContact(s.contactId!))).contact
-      } catch (error) {
-        console.error(`Sin contacto para la muestra de ${locationId}`, (error as Error).name)
-        return null
-      }
-    }),
-  )
+  // Si es la muestra guardada, puede traer a alguien que no escribió esta semana.
+  const missing = sample.flatMap((s) => (s.contactId && !writers.has(s.contactId) ? s.contactId : []))
+  const contacts = new Map([...writers, ...(await readContactsById(client, read, missing))])
   const team = users.map((u) => `${u.name ?? ""} ${u.firstName ?? ""} ${u.lastName ?? ""}`)
-  const threads = sample.flatMap((s, i) => {
-    const contact = contacts[i]
+  const threads = sample.flatMap((s) => {
+    // Sin el nombre del contacto no se puede quitar: esa conversación no sale.
+    const contact = s.contactId ? contacts.get(s.contactId) : undefined
     if (!contact) return []
     const names = [
       ...team,
@@ -82,7 +77,7 @@ export async function buildSample(locationId: string): Promise<SampleThread[] | 
       contact.lastName ?? "",
     ]
     return {
-      ref: s,
+      ref: { ...s, name: nameOfContact(contact) },
       id: s.conversationId,
       messages: messages
         .filter((m) => m.conversationId === s.conversationId && !isActivity(m))
@@ -146,5 +141,5 @@ export async function saveReview(
       reviewedAt: new Date().toISOString(),
     })
     .where(and(eq(table.ghlLocationId, locationId), eq(table.day, pending.day)))
-  return { ok: true, signals: signals.map((s) => s.id), paragraphs: Object.keys(paragraphs).length }
+  return { ok: true, signals: signals.map((s) => s.id).filter((id) => id !== "nota"), paragraphs: Object.keys(paragraphs).length }
 }

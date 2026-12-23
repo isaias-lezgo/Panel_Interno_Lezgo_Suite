@@ -96,6 +96,9 @@ Si Claude no corre, los hallazgos salen igual, con su texto base.
 - R4 y B3 necesitan mensajes de más de 7 días: se lee la conversación de una
   muestra de 30 contactos nuevos y de 20 ganados por cuenta.
 - Si un tope recorta la lectura, se guarda que fue parcial y se muestra.
+- **Cambio del 23 de diciembre de 2026, a petición de Isaías:** cada hallazgo guarda
+  además hasta tres contactos de ejemplo, con nombre e id, que salen en la
+  descripción y en el mensaje. Teléfonos, correos y textos siguen sin guardarse.
 - Se guarda la **lectura cruda en números**, nunca texto de mensajes, nombres ni
   teléfonos. Los hallazgos se deducen al mostrar: cambiar un umbral no pide
   releer.

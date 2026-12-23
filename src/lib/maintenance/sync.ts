@@ -22,6 +22,7 @@ import { mexicoDay, TIME_ZONE } from "@/lib/time"
 
 import {
   closedWithin,
+  collectContacts,
   isSilentAfter,
   isSingleAttempt,
   summarizeAppointments,
@@ -30,6 +31,7 @@ import {
   summarizeFunnel,
   type ContactStats,
 } from "./crm"
+import { cleanName, createCollector, nameExamples, nameOfContact } from "./examples"
 import { summarizeMessages } from "./messages"
 import type { MaintenanceReading, PartialRead } from "./reading"
 
@@ -127,15 +129,44 @@ async function readContacts(client: GhlClient, read: Read, from: string, to: str
   return { list, complete: false }
 }
 
+/** Cuántos hay, y unos cuantos. */
 async function countContacts(
   client: GhlClient,
   read: Read,
   filter: NonNullable<Parameters<GhlClient["searchContacts"]>[0]["filters"]>[number],
 ) {
-  const { total } = await read(() => client.searchContacts({ pageLimit: 1, filters: [filter] }))
+  const { total, contacts } = await read(() =>
+    client.searchContacts({ pageLimit: 6, filters: [filter] }),
+  )
   // Sin conteo no hay lectura: un cero inventado diría que va bien.
   if (total === undefined) throw new Error("GHL no devolvió el total de contactos")
-  return total
+  return { total, contacts }
+}
+
+/** Esos contactos, en una llamada por cada cien. Los borrados no vienen. */
+export async function readContactsById(client: GhlClient, read: Read, ids: string[]) {
+  const found = new Map<string, GhlContact>()
+  for (let i = 0; i < ids.length; i += 100) {
+    const value = ids.slice(i, i + 100)
+    const { contacts } = await read(() =>
+      client.searchContacts({ pageLimit: 100, filters: [{ field: "id", operator: "eq", value }] }),
+    )
+    for (const c of contacts) found.set(c.id, c)
+  }
+  return found
+}
+
+/**
+ * GHL sigue entregando los mensajes de un contacto borrado o fusionado. Ese ya
+ * no espera respuesta: contarlo inflaba "sin respuesta".
+ */
+export async function dropDeleted(client: GhlClient, read: Read, messages: GhlMessage[]) {
+  const writers = [
+    ...new Set(messages.flatMap((m) => (m.direction === "inbound" && m.contactId) || [])),
+  ]
+  const contacts = await readContactsById(client, read, writers)
+  const deleted = new Set(writers.filter((id) => !contacts.has(id)))
+  return { messages: messages.filter((m) => !deleted.has(m.contactId ?? "")), contacts }
 }
 
 /** Los mensajes con un contacto, sin las actividades que GHL mezcla en el hilo. */
@@ -225,7 +256,10 @@ export async function readMaintenance(
       dnd,
       followUps,
     ] = await Promise.all([
-      readMessages(client, read, new Date(now - 7 * DAY).toISOString()),
+      readMessages(client, read, new Date(now - 7 * DAY).toISOString()).then(async (r) => ({
+        ...(await dropDeleted(client, read, r.messages)),
+        complete: r.complete,
+      })),
       read(() => client.listPipelines(locationId)),
       readOpportunities(client, read, "open", shiftDay(today, -90), OPEN_MAX),
       readOpportunities(client, read, "won", shiftDay(today, -365), CLOSED_MAX),
@@ -277,20 +311,32 @@ export async function readMaintenance(
         Object.fromEntries(Object.entries(contactStats.byDay).map(([d, c]) => [d, c.total])),
       ).map((i) => i.day),
     )
-    const [attempts, silences] = await Promise.all([
+    const { collect, candidates } = createCollector()
+    const [attempts, silences, older] = await Promise.all([
       Promise.all(
         followUps.list
           .filter((c) => c.dateAdded && !imported.has(mexicoDay(c.dateAdded)))
           .slice(0, FOLLOW_SAMPLE)
-          .map(async (c) => isSingleAttempt(await threadOf(client, read, c.id))),
+          .map(async (c) => {
+            const single = isSingleAttempt(await threadOf(client, read, c.id))
+            if (single) collect("R4", c.id, Date.parse(c.dateAdded!))
+            return single
+          }),
       ),
       Promise.all(
         recentWon
           .slice(0, AFTERCARE_SAMPLE)
-          .map(async (o) =>
-            isSilentAfter(await threadOf(client, read, o.contactId!), o.lastStatusChangeAt!),
-          ),
+          .map(async (o) => {
+            const thread = await threadOf(client, read, o.contactId!)
+            const silent = isSilentAfter(thread, o.lastStatusChangeAt!)
+            if (silent) collect("B3", o.contactId, Date.parse(o.lastStatusChangeAt!))
+            return silent
+          }),
       ),
+      // Con foto anterior solo se leen unos días: faltarían ejemplos de los demás.
+      contactsSince > oldest && contacts.list.length < 100
+        ? readContacts(client, read, oldest, contactsSince, 100)
+        : null,
     ])
     const judged = attempts.filter((a) => a !== null)
 
@@ -299,18 +345,46 @@ export async function readMaintenance(
     if (!open.complete) partial.push("oportunidades")
     if (!contacts.complete) partial.push("contactos")
 
+    collectContacts([...contacts.list, ...(older?.list ?? [])], imported, collect)
+    for (const c of dormant.contacts) collect("B1", c.id, 0)
+    const messageStats = summarizeMessages(messages.messages, timezone, now, collect)
+    const funnel = summarizeFunnel(open.list, pipelines.pipelines, now, collect)
+    const closed = summarizeClosed(
+      won.list, lost.list, !won.complete || !lost.complete, now, collect,
+    )
+    const appointments = summarizeAppointments(events, now, collect)
+    const found = candidates()
+    const ids = new Set(Object.values(found).flatMap((list) => list.map((c) => c.contactId)))
+    const writers = messages.contacts
+    // Los ejemplos no valen perder la lectura: si esto falla, salen los que ya se tenían.
+    const others = await readContactsById(
+      client, read, [...ids].filter((id) => !writers.has(id)),
+    ).catch((error: Error) => {
+      console.error("Lectura con menos ejemplos: no llegaron los nombres", error.name)
+      return new Map<string, GhlContact>()
+    })
+    const names = new Map([...writers, ...others].map(([id, c]) => [id, nameOfContact(c)]))
+    const team = users.users.filter((u) => !u.deleted && !isLezgoStaff(u))
+
     return {
       access: "ok",
       partial,
       timezone,
-      messages: summarizeMessages(messages.messages, timezone, now),
-      funnel: summarizeFunnel(open.list, pipelines.pipelines, now),
-      closed: summarizeClosed(won.list, lost.list, !won.complete || !lost.complete, now),
+      messages: messageStats,
+      funnel,
+      closed,
       contacts: contactStats,
-      appointments: summarizeAppointments(events, now),
+      appointments,
       follow: { sampled: judged.length, singleAttempt: judged.filter(Boolean).length },
       aftercare: { sampled: silences.length, silent: silences.filter(Boolean).length },
-      userIds: users.users.filter((u) => !u.deleted && !isLezgoStaff(u)).map((u) => u.id),
+      userIds: team.map((u) => u.id),
+      userNames: Object.fromEntries(
+        team.flatMap((u) => {
+          const name = cleanName(`${u.firstName ?? ""} ${u.lastName ?? ""}`) ?? cleanName(u.name)
+          return name ? [[u.id, name]] : []
+        }),
+      ),
+      examples: nameExamples(found, names),
       activeUserIds: [
         ...new Set(
           [
@@ -320,8 +394,8 @@ export async function readMaintenance(
           ].flatMap((x) => x.assignedTo ?? []),
         ),
       ],
-      dormant,
-      dnd,
+      dormant: dormant.total,
+      dnd: dnd.total,
     }
   } catch (error) {
     if (error instanceof GhlError && !isTransientGhlError(error)) {

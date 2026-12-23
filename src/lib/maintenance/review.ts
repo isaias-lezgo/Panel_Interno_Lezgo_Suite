@@ -57,6 +57,7 @@ export const REVIEW_RULES: Record<ConversationSignalId, Rule> = {
 /** El conteo sale de los ids citados; Claude no escribe cifras. */
 export function reviewFindings(signals: ReviewSignal[], sampleSize: number, day: string): Finding[] {
   return signals.flatMap((s) => {
+    if (s.id === "nota") return []
     const rule = REVIEW_RULES[s.id]
     const count = new Set(s.conversationIds).size
     if (count < rule.min) return []
@@ -93,7 +94,8 @@ export const isFresh = (day: string, today: string) => day >= shiftDay(today, -R
 
 export type ReviewInput = {
   summary: string
-  signals: ReviewSignal[]
+  signals: (ReviewSignal & { id: ConversationSignalId })[]
+  observations?: { text: string; conversationIds: string[] }[]
   paragraphs: { condition: string; text: string }[]
 }
 
@@ -132,6 +134,16 @@ export function validateReview(
     if (ids.length < min) return fail(`${s.id} necesita al menos ${min} conversaciones distintas.`)
     if (s.note.length > NOTE_MAX) return fail(`La nota de ${s.id} pasa de ${NOTE_MAX} caracteres.`)
     signals.push({ id: s.id, conversationIds: ids, note: s.note.trim() })
+  }
+
+  for (const o of input.observations ?? []) {
+    const ids = [...new Set(o.conversationIds)]
+    const text = o.text.trim()
+    if (!text || text.length > NOTE_MAX) return fail(`Cada observación va de 1 a ${NOTE_MAX} caracteres.`)
+    if (ids.length === 0) return fail("Cada observación cita al menos una conversación.")
+    const stranger = ids.find((id) => !known.has(id))
+    if (stranger) return fail(`La conversación ${stranger} no está en la muestra que se entregó.`)
+    signals.push({ id: "nota", conversationIds: ids, note: text })
   }
 
   const findings = [...active, ...reviewFindings(signals, sampleIds.length, "2000-01-01")]

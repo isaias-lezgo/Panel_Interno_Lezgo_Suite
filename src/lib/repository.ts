@@ -38,9 +38,11 @@ import {
   type MaintenanceRow,
 } from "@/lib/maintenance/board"
 import { outcomeOf, type Action, type SignalDay } from "@/lib/maintenance/followup"
+import { byQuality, examplesOf, type Example } from "@/lib/maintenance/examples"
+import type { ReviewSignal, SampleRef } from "@/lib/maintenance/review-types"
 import { isFresh, reviewDay, reviewFindings } from "@/lib/maintenance/review"
 import { criticalConditions, pickQueue } from "@/lib/maintenance/queue"
-import { evaluate, type SignalContext } from "@/lib/maintenance/signals"
+import { evaluate, LIMITS, type SignalContext } from "@/lib/maintenance/signals"
 import { latestMaintenance } from "@/lib/maintenance/sync"
 import {
   applyConfig,
@@ -737,6 +739,16 @@ const RAMP_DAYS = 45
  * última revisión de Claude; los hallazgos, las tandas y los resultados se
  * deducen aquí en cada lectura. `rows` es lo que da `listClientRows()`.
  */
+/** De quién son las conversaciones que citó Claude, primero las que tienen nombre. */
+function citedBy(review: { sample: SampleRef[] }, signal: ReviewSignal): Example[] {
+  const cited = new Map<string, Example>()
+  for (const { conversationId, contactId, name } of review.sample) {
+    if (!contactId || !signal.conversationIds.includes(conversationId)) continue
+    cited.set(contactId, { contactId, name: name ?? null })
+  }
+  return [...cited.values()].sort(byQuality)
+}
+
 export async function getMaintenanceBoard(rows: ClientRow[]): Promise<MaintenanceBoard> {
   const empty = { rows: [], readAt: null, unread: [] }
   if (!db) return { ...empty, error: "Mantenimiento necesita la base de datos y GoHighLevel." }
@@ -853,7 +865,7 @@ export async function getMaintenanceBoard(rows: ClientRow[]): Promise<Maintenanc
       paragraphs: {},
       ours: [],
       all: [],
-      evidence: {},
+      notes: {},
       followUps: actions.filter((a) => a.clientId === client.id).map((a) => followUpOf(a.action)),
     }
     const ramp = daysBetween(client.wonAt, today) < RAMP_DAYS
@@ -880,6 +892,9 @@ export async function getMaintenanceBoard(rows: ClientRow[]): Promise<Maintenanc
           ...f,
           locationId: location.locationId,
           locationName: location.locationName,
+          examples: f.signal.startsWith("X")
+            ? citedBy(review!, review!.signals.find((s) => s.id === f.signal)!)
+            : examplesOf(f.condition, reading, LIMITS.T3.replies),
         }),
       )
       row.all.push(...located)
@@ -888,13 +903,7 @@ export async function getMaintenanceBoard(rows: ClientRow[]): Promise<Maintenanc
         const text = review?.paragraphs[f.condition]
         if (text) row.paragraphs[key] = text
         const signal = review?.signals.find((s) => s.id === f.signal)
-        if (signal) {
-          const cited = review!.sample.filter((s) => signal.conversationIds.includes(s.conversationId))
-          row.evidence[key] = {
-            contactIds: [...new Set(cited.flatMap((s) => s.contactId ?? []))],
-            note: signal.note,
-          }
-        }
+        if (signal?.note) row.notes[key] = signal.note
       }
       const stale = daysBetween(snapshot.day, today) > 1
       if (!stale) current.add(location.locationId)
@@ -907,6 +916,9 @@ export async function getMaintenanceBoard(rows: ClientRow[]): Promise<Maintenanc
         insufficient,
         summary: review?.summary ?? null,
         reviewedDay: review?.day ?? null,
+        observations: (review?.signals ?? []).flatMap((s) =>
+          s.id === "nota" ? [{ text: s.note, examples: citedBy(review!, s) }] : [],
+        ),
       })
     }
     row.all.sort(byImportance)

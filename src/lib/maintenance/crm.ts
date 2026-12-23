@@ -1,6 +1,7 @@
 import type { GhlCalendarEvent, GhlContact, GhlMessage, GhlOpportunity, GhlPipeline } from "@/lib/ghl/client"
 import { mexicoDay } from "@/lib/time"
 
+import { noCollect, type Collect } from "./examples"
 import { median } from "./messages"
 
 /** El CRM de una subcuenta en números: embudo, cierres, contactos y citas. */
@@ -31,6 +32,8 @@ export type FunnelStats = {
   maxStages: number
   usedStages: number
   totalStages: number
+  /** Las vacías, por nombre; falta en las primeras fotos. */
+  unusedStages?: string[]
 }
 
 const daysSince = (at: string | null | undefined, now: number) =>
@@ -46,6 +49,7 @@ export function summarizeFunnel(
   open: GhlOpportunity[],
   pipelines: GhlPipeline[],
   now: number,
+  collect: Collect = noCollect,
 ): FunnelStats {
   const used = new Set(open.map((o) => o.pipelineId))
   const live = pipelines
@@ -65,10 +69,24 @@ export function summarizeFunnel(
   const assigned = open.filter((o) => o.assignedTo)
   const owners = tally(assigned, (o) => o.assignedTo!)
 
+  // Primero los de cambio más reciente: son los que todavía se pueden rescatar.
+  const note = (key: string, list: GhlOpportunity[]) => {
+    for (const o of list) {
+      collect(key, o.contactId, Date.parse(o.lastStageChangeAt ?? o.createdAt ?? "") || 0)
+    }
+  }
+  const stale = open.filter((o) => inStage(o) > STALE_DAYS)
+  const unassigned = open.filter((o) => !o.assignedTo)
+  const inUse = new Set(open.map((o) => o.pipelineStageId))
+  note("E1", stuckFirst)
+  note("E2", stale)
+  note("T1.sin_asesor", unassigned)
+  if (topMiddle) note("E5", open.filter((o) => o.pipelineStageId === topMiddle[0]))
+
   return {
     open: open.length,
-    unassigned: open.length - assigned.length,
-    stale21d: open.filter((o) => inStage(o) > STALE_DAYS).length,
+    unassigned: unassigned.length,
+    stale21d: stale.length,
     firstStageOld: stuckFirst.length,
     firstStageName:
       topFirst?.[1] === stuckFirst.length ? (names.get(topFirst[0]) ?? null) : null,
@@ -84,8 +102,9 @@ export function summarizeFunnel(
         }
       : null,
     maxStages: Math.max(0, ...live.map((p) => p.stages.length)),
-    usedStages: new Set(open.map((o) => o.pipelineStageId).filter((id) => names.has(id))).size,
+    usedStages: [...inUse].filter((id) => names.has(id)).length,
     totalStages: names.size,
+    unusedStages: [...names].flatMap(([id, name]) => (inUse.has(id) ? [] : [name])).slice(0, 3),
   }
 }
 
@@ -106,14 +125,19 @@ export function summarizeClosed(
   lost: GhlOpportunity[],
   truncated: boolean,
   now: number,
+  collect: Collect = noCollect,
 ): ClosedStats {
   const recentWon = won.filter((o) => closedWithin(o, CLOSED_DAYS, now))
   const recentLost = lost.filter((o) => closedWithin(o, CLOSED_DAYS, now))
+  const noValue = recentWon.filter((o) => !o.monetaryValue)
+  const noReason = recentLost.filter((o) => !o.lostReasonId)
+  for (const o of noValue) collect("E3.sin_monto", o.contactId, Date.parse(o.lastStatusChangeAt!))
+  for (const o of noReason) collect("E6", o.contactId, Date.parse(o.lastStatusChangeAt!))
   return {
     won: recentWon.length,
     lost: recentLost.length,
-    wonNoValue: recentWon.filter((o) => !o.monetaryValue).length,
-    lostNoReason: recentLost.filter((o) => !o.lostReasonId).length,
+    wonNoValue: noValue.length,
+    lostNoReason: noReason.length,
     truncated,
   }
 }
@@ -164,12 +188,29 @@ export type AppointmentStats = {
   cancelled?: number
 }
 
-export function summarizeAppointments(events: GhlCalendarEvent[], now: number): AppointmentStats {
+/** E4 y L1. `imported` son los días de importación, que esas reglas no cuentan. */
+export function collectContacts(contacts: GhlContact[], imported: Set<string>, collect: Collect) {
+  for (const c of contacts) {
+    if (!c.dateAdded || imported.has(mexicoDay(c.dateAdded))) continue
+    if (!c.opportunities?.length) collect("E4", c.id, Date.parse(c.dateAdded))
+    if (sourceOf(c) === NO_SOURCE) collect("L1", c.id, Date.parse(c.dateAdded))
+  }
+}
+
+export function summarizeAppointments(
+  events: GhlCalendarEvent[],
+  now: number,
+  collect: Collect = noCollect,
+): AppointmentStats {
   const kept = events.filter((e) => !e.deleted && e.appointmentStatus !== "invalid")
   const live = kept.filter((e) => e.appointmentStatus !== "cancelled")
   const past = live.filter((e) => Date.parse(e.startTime) < now)
   const count = (...statuses: string[]) =>
     past.filter((e) => statuses.includes(e.appointmentStatus ?? "")).length
+  for (const e of past) {
+    const key = { noshow: "C2", confirmed: "C3", new: "C3" }[e.appointmentStatus ?? ""]
+    if (key) collect(key, e.contactId, Date.parse(e.startTime), new Date(e.startTime).toISOString())
+  }
   return {
     past: past.length,
     showed: count("showed"),

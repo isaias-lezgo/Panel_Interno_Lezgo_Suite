@@ -104,6 +104,20 @@ export function registerMaintenance(server: McpServer) {
             }),
           )
           .max(CONVERSATION_SIGNALS.length),
+        observations: z
+          .array(
+            z.object({
+              text: z.string().max(300).describe("Qué notaste, sin nombres ni citas."),
+              conversationIds: z
+                .array(z.string().max(64))
+                .min(1)
+                .max(20)
+                .describe("Las que lo demuestran, idealmente 3: el panel las enseña como ejemplo."),
+            }),
+          )
+          .max(3)
+          .optional()
+          .describe("Algo que el equipo debe saber y ninguna señal cubre, como pláticas personales en el número del negocio."),
         paragraphs: z
           .array(z.object({ condition: z.string().max(120), text: z.string().max(320) }))
           .max(30),

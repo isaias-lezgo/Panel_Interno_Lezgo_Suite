@@ -43,3 +43,12 @@ it("una muestra chica no resuelve nada", () => {
   expect(reviewDay("X2", review(9)).judged).toBe(false)
   expect(reviewDay("X2", review(10))).toMatchObject({ judged: true, finding: null })
 })
+it("una observación cita conversaciones de la muestra y no es un hallazgo", () => {
+  const note = (ids: string[], text = "Hay pláticas personales.") => run({ observations: [{ text, conversationIds: ids }] })
+  const ok = note(["c1", "c1", "c2"])
+  expect(ok).toMatchObject({ ok: true, review: { signals: [{ id: "nota", conversationIds: ["c1", "c2"] }] } })
+  if (ok.ok) expect(reviewFindings(ok.review.signals, 20, "2026-12-22")).toEqual([])
+  expect(note([]).ok).toBe(false)
+  expect(note(["ajeno"]).ok).toBe(false)
+  expect(note(["c1"], " ").ok).toBe(false)
+})

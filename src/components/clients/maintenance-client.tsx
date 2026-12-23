@@ -2,7 +2,6 @@
 
 import { useState, useTransition } from "react"
 import Link from "next/link"
-import { ExternalLinkIcon } from "lucide-react"
 import { toast } from "sonner"
 
 import { dismissFinding, undoAction } from "@/app/(panel)/clientes/actions"
@@ -20,12 +19,13 @@ import { money, shortDate } from "@/lib/format"
 import { BATCH_DAYS, findingKey, type FollowUp, type LocatedFinding } from "@/lib/maintenance/batch"
 import type { MaintenanceRow } from "@/lib/maintenance/board"
 import { outcomeLabel, type Outcome } from "@/lib/maintenance/followup"
-import { ghlContactUrl } from "@/lib/ghl/urls"
+import { exampleSentence } from "@/lib/maintenance/examples"
 import { formatValue, SIGNALS } from "@/lib/maintenance/signals"
 import { PENDING_OWNERS } from "@/lib/pendings/owners"
 import { mexicoDay } from "@/lib/time"
 import type { Currency } from "@/lib/types"
 
+import { Examples } from "./maintenance-examples"
 import { MaintenanceMessage } from "./maintenance-message"
 
 const outcomeTone: Record<Outcome, "live" | "build" | "warn" | "risk" | "idle"> = {
@@ -101,7 +101,7 @@ export function MaintenanceClient({
     items.length > 0 && (
       <div className="space-y-2">
         <h3 className="eyebrow">Nos toca a nosotros</h3>
-        <ul className="space-y-2">
+        <ul className="divide-y divide-border">
           {items.map((f) => (
             <OursItem key={findingKey(f)} finding={f} many={many} onDismiss={() => dismiss(f)} />
           ))}
@@ -159,6 +159,25 @@ export function MaintenanceClient({
 
         {ours(row.ours.filter((f) => !urgent.includes(f)))}
 
+        {row.locations.some((l) => l.observations.length > 0) && (
+          <div className="space-y-2">
+            <h3 className="eyebrow">Claude también notó</h3>
+            <ul className="divide-y divide-border">
+              {row.locations.flatMap((l) =>
+                l.observations.map((o) => (
+                  <li key={l.id + o.text} className="space-y-1.5 py-3 text-sm first:pt-0 last:pb-0">
+                    <p>
+                      {many && <span className="text-muted-foreground">{l.name}: </span>}
+                      {o.text}
+                    </p>
+                    <Examples examples={o.examples} locationId={l.id} />
+                  </li>
+                )),
+              )}
+            </ul>
+          </div>
+        )}
+
         {sent.length > 0 && <Sent followUps={sent} row={row} today={today} busy={busy} onUndo={undo} />}
 
         {row.batch.length === 0 && row.ours.length === 0 && sent.length === 0 && (
@@ -183,13 +202,16 @@ function OursItem({
   const [pending, start] = useTransition()
   const [owner, setOwner] = useState<string | null>(null)
   return (
-    <li className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm">
-      <Severity finding={finding} />
-      <span className="min-w-48 flex-1">
-        {many && <span className="text-muted-foreground">{finding.locationName}: </span>}
-        {finding.text}
-      </span>
-      <span className="flex gap-1">
+    <li className="space-y-1.5 py-3 text-sm first:pt-0 last:pb-0">
+      <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <Severity finding={finding} />
+        <span className="min-w-0 flex-1 basis-48">
+          {many && <span className="text-muted-foreground">{finding.locationName}: </span>}
+          {finding.text}
+        </span>
+      </p>
+      <Examples examples={finding.examples} locationId={finding.locationId} />
+      <div className="flex flex-wrap items-center gap-1">
         {owner ? (
           <span role="status" className="px-2 text-xs text-muted-foreground">
             Pendiente de {owner}
@@ -199,7 +221,7 @@ function OursItem({
             <DropdownMenuTrigger render={<Button size="sm" variant="outline" disabled={pending} />}>
               Crear pendiente
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-48">
+            <DropdownMenuContent align="start" className="w-48">
               {PENDING_OWNERS.map((o) => (
                 <DropdownMenuItem
                   key={o.id}
@@ -208,7 +230,9 @@ function OursItem({
                       const ok = await attempt(
                         () =>
                           createPending({
-                            body: `Mantenimiento: ${finding.text}`.slice(0, 280),
+                            body: `Mantenimiento: ${finding.text}. ${exampleSentence(finding.condition, finding.examples)}`
+                              .trim()
+                              .slice(0, 280),
                             owner: o.id,
                             locationId: finding.locationId,
                             bucket: finding.severity === "critical" ? "hoy" : "semana",
@@ -225,10 +249,10 @@ function OursItem({
             </DropdownMenuContent>
           </DropdownMenu>
         )}
-        <Button size="sm" variant="ghost" onClick={onDismiss}>
+        <Button size="sm" variant="ghost" className="text-muted-foreground" onClick={onDismiss}>
           Descartar
         </Button>
-      </span>
+      </div>
     </li>
   )
 }
@@ -315,7 +339,7 @@ function Everything({
         {row.all.length > 0 && (
           <ul className="space-y-3">
             {row.all.map((f) => {
-              const evidence = row.evidence[findingKey(f)]
+              const note = row.notes[findingKey(f)]
               return (
                 <li key={findingKey(f)} className="space-y-0.5">
                   <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -329,23 +353,8 @@ function Everything({
                     {SIGNALS[f.signal].title}. Sale con: {SIGNALS[f.signal].rule}.
                     {f.base > 0 && ` Medido sobre ${f.base.toLocaleString("es-MX")}.`}
                   </p>
-                  {evidence?.note && <p className="text-xs">{evidence.note}</p>}
-                  {evidence && evidence.contactIds.length > 0 && (
-                    <p className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
-                      {evidence.contactIds.map((id, i) => (
-                        <a
-                          key={id}
-                          href={ghlContactUrl(f.locationId, id)}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 rounded-sm underline underline-offset-2 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-                        >
-                          Conversación {i + 1}
-                          <ExternalLinkIcon aria-hidden className="size-3" />
-                        </a>
-                      ))}
-                    </p>
-                  )}
+                  {note && <p className="text-xs">{note}</p>}
+                  <Examples examples={f.examples} locationId={f.locationId} max={Infinity} />
                 </li>
               )
             })}

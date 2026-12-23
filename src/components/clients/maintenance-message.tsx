@@ -14,6 +14,7 @@ import { buildMessage, findingKey, type LocatedFinding } from "@/lib/maintenance
 import type { MaintenanceRow } from "@/lib/maintenance/board"
 
 import { attempt, Severity } from "./maintenance-client"
+import { Examples } from "./maintenance-examples"
 
 /**
  * La tanda y su mensaje. El texto se rearma al marcar o desmarcar puntos hasta
@@ -79,12 +80,12 @@ export function MaintenanceMessage({
 
   return (
     <div className="grid gap-4 lg:grid-cols-2">
-      <ul className="space-y-1">
+      <ul className="divide-y divide-border">
         {row.batch.map((f) => {
           const key = findingKey(f)
           return (
-            <li key={key} className="flex items-start gap-3 py-1 text-sm">
-              <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-3">
+            <li key={key} className="space-y-1.5 py-3 text-sm first:pt-0 last:pb-0">
+              <label className="flex cursor-pointer items-start gap-3">
                 <Checkbox
                   className="mt-0.5"
                   checked={!off.includes(key)}
@@ -100,9 +101,17 @@ export function MaintenanceMessage({
                   </span>
                 </span>
               </label>
-              <Button size="xs" variant="ghost" onClick={() => onDismiss(f)}>
-                Descartar
-              </Button>
+              <div className="space-y-1.5 pl-7">
+                <Examples examples={f.examples} locationId={f.locationId} />
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  className="-ml-2 text-muted-foreground"
+                  onClick={() => onDismiss(f)}
+                >
+                  Descartar
+                </Button>
+              </div>
             </li>
           )
         })}
