@@ -2,10 +2,11 @@ import type { Thread } from "@/data/lezgo-ia"
 
 import { parseInbound } from "./assistant"
 import { alertKindLabel, type AlertKind } from "./engine"
+import { leadOfKey } from "./outcome"
 
 /**
  * De la bitácora del motor (`lezgo_ia_notifications`) a los hilos de la
- * pestaña Mensajes. La tabla guarda un renglón por aviso; varios avisos
+ * pestaña Conversaciones. La tabla guarda un renglón por aviso; varios avisos
  * viajan en un mismo WhatsApp y comparten corrida, destinatario y `body`.
  * Aquí se vuelven a juntar: un hilo por mensaje, con lo que se mandó tal
  * cual —o lo que se habría mandado, si la corrida fue simulada—.
@@ -15,6 +16,7 @@ export type NotificationRow = {
   id: string
   ghlLocationId: string
   runId: string
+  key: string
   kind: string
   /** Id de GHL del asesor, o "manager". */
   recipient: string
@@ -22,10 +24,12 @@ export type NotificationRow = {
   status: string
   body: string
   error: string | null
+  /** En modo prueba, el contacto al que llegó de verdad. */
+  testContactId: string | null
   createdAt: string
 }
 
-const NOT_MESSAGES = new Set(["proposal", "action", "usage", "run", "webhook"])
+const NOT_MESSAGES = new Set(["proposal", "action", "usage", "run", "webhook", "outcome"])
 
 const deliveryStatus = (status: string): NonNullable<Thread["delivery"]>["status"] =>
   status === "sent" || status === "failed" || status === "logged" ? status : "simulated"
@@ -45,6 +49,14 @@ function subjectFor(kinds: string[]) {
 
 export function threadsFromNotifications(rows: NotificationRow[]): Thread[] {
   const groups = new Map<string, NotificationRow[]>()
+  // Los avisos atendidos comparten corrida y destinatario con el mensaje en que salieron.
+  const attended = new Map<string, Set<string>>()
+  for (const row of rows) {
+    if (row.kind !== "outcome") continue
+    const key = `${row.runId}:${row.recipient}`
+    const lead = leadOfKey(row.key)
+    if (lead) attended.set(key, (attended.get(key) ?? new Set()).add(lead))
+  }
   for (const row of rows) {
     // Propuestas, acciones, gasto, marcas de corrida y de webhook no son mensajes.
     if (NOT_MESSAGES.has(row.kind)) continue
@@ -59,14 +71,19 @@ export function threadsFromNotifications(rows: NotificationRow[]): Thread[] {
     if (asked) return questionThread(key, asked, group.find((r) => r.kind === "reply"))
     const first = group[0]
     const kinds = group.map((r) => r.kind)
+    const leads = [...new Set(group.flatMap((r) => leadOfKey(r.key) ?? []))]
+    const done = attended.get(key)
     return {
       id: key,
       subaccountId: first.ghlLocationId,
       advisorId: first.recipient,
       recipientName: first.recipientName,
-      kind: kinds.every((k) => k === "dailySummary") ? "analysis" : "alert",
+      kind: kinds.every((k) => k === "dailySummary" || k === "teamFollowUp") ? "analysis" : "alert",
       subject: subjectFor(kinds),
       unread: false,
+      test: first.testContactId !== null,
+      leads,
+      attended: leads.filter((id) => done?.has(id)),
       delivery: {
         status: deliveryStatus(first.status),
         ...(first.error ? { error: first.error } : {}),

@@ -127,12 +127,31 @@ export async function runLezgoIaNow(
   }
   try {
     const result = await runLezgoIa(locationId, { repeat: options.repeat === true })
-    // Lo que salió ya está en la bitácora: que Mensajes lo muestre sin recargar.
+    // Lo que salió ya está en la bitácora: que la vista lo muestre sin recargar.
     refresh()
     return result
   } catch (error) {
     console.error("El motor de Lezgo IA falló", error)
     return { ok: false, error: "El motor falló a la mitad. Revisa la bitácora antes de repetir." }
+  }
+}
+
+/**
+ * Un ensayo del motor: qué diría y a quién, sin mandar ni anotar nada. Sirve
+ * también en una subcuenta pausada o sin configurar.
+ */
+export async function rehearseLezgoIa(
+  locationId: string,
+  options: { everyone: boolean },
+): Promise<RunResult> {
+  if (!(await isLezgoIaLocation(locationId))) {
+    return { ok: false, error: "Esa subcuenta no está enlazada a ningún cliente." }
+  }
+  try {
+    return await runLezgoIa(locationId, { rehearse: { everyone: options.everyone === true } })
+  } catch (error) {
+    console.error("El ensayo de Lezgo IA falló", error)
+    return { ok: false, error: "El ensayo falló a la mitad. No se mandó nada." }
   }
 }
 

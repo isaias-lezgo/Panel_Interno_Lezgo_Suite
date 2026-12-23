@@ -303,6 +303,8 @@ export type NotifyDecision =
       deferred: boolean
     }
 
+export type SkipReason = Exclude<NotifyDecision, { send: true }>["reason"]
+
 /**
  * ¿Mandar este aviso a este asesor en este instante? Se evalúa en orden:
  * IA de la subcuenta, avisos del asesor, el ajuste en sí, fuera de oficina
@@ -353,4 +355,44 @@ export function shouldNotify(input: {
   }
 
   return { send: true, to: userId }
+}
+
+/**
+ * La configuración para un ensayo: como si la IA estuviera activa y ya fuera
+ * hora de mandar. Con `everyone`, como si todos los asesores tuvieran los
+ * avisos prendidos: así se ve qué diría en una subcuenta antes de activarla.
+ */
+export function rehearsalConfig(
+  account: AccountConfig,
+  options: { userIds: string[]; everyone: boolean },
+): AccountConfig {
+  const anyTime = {
+    quietHours: { enabled: false },
+    workDays: { enabled: true, option: "all" },
+  }
+  // El resumen sale a su hora; en un ensayo se enseña a cualquier hora.
+  const summary = resolveAdvisor(account, "manager").settings.dailySummary
+  const ids = new Set([...Object.keys(account.advisors), ...options.userIds])
+  return {
+    ...account,
+    status: "active",
+    settings: {
+      ...account.settings,
+      ...anyTime,
+      dailySummary: { enabled: summary?.enabled ?? false, option: "00:00" },
+    },
+    advisors: Object.fromEntries(
+      [...ids].map((userId) => {
+        const own = account.advisors[userId] ?? { userId, alerts: false, settings: {}, away: null }
+        return [
+          userId,
+          {
+            ...own,
+            alerts: options.everyone || own.alerts,
+            settings: { ...own.settings, ...anyTime },
+          },
+        ]
+      }),
+    ),
+  }
 }

@@ -1,11 +1,12 @@
 "use client"
 
 import { useState, useTransition } from "react"
-import { PlayIcon } from "lucide-react"
+import { EyeIcon, PlayIcon } from "lucide-react"
 import { toast } from "sonner"
 
-import { runLezgoIaNow } from "@/app/(panel)/lezgo-ia/actions"
+import { rehearseLezgoIa, runLezgoIaNow } from "@/app/(panel)/lezgo-ia/actions"
 import { Instrument } from "@/components/panel/page-header"
+import { WhatsAppText } from "@/components/lezgo-ia/whatsapp-text"
 import { StatusChip } from "@/components/signal/status-chip"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
@@ -21,9 +22,9 @@ const skipLabel: Record<string, string> = {
 }
 
 /**
- * Corre el motor sobre la subcuenta abierta, con la configuración guardada,
- * y muestra qué decidió. El motor es el mismo que correrá solo; este botón
- * solo lo dispara.
+ * Prueba el motor sobre la subcuenta abierta, con la configuración guardada.
+ * "Ensayar" enseña los mensajes sin mandar ni anotar nada, aunque la IA esté
+ * apagada; "Correr ahora" es la corrida de verdad, y dice a quién le llega.
  */
 export function EngineCard({
   locationId,
@@ -36,6 +37,7 @@ export function EngineCard({
 }) {
   const [running, startRunning] = useTransition()
   const [repeat, setRepeat] = useState(false)
+  const [everyone, setEveryone] = useState(true)
   const [result, setResult] = useState<RunSummary | null>(null)
 
   const run = () =>
@@ -58,6 +60,16 @@ export function EngineCard({
       )
     })
 
+  const rehearse = () =>
+    startRunning(async () => {
+      const r = await rehearseLezgoIa(locationId, { everyone })
+      if (!r.ok) {
+        toast.error("No se pudo ensayar", { description: r.error })
+        return
+      }
+      setResult(r)
+    })
+
   const disabledReason = demo
     ? "Datos de ejemplo: el motor necesita GHL y Neon."
     : dirty
@@ -66,28 +78,50 @@ export function EngineCard({
 
   return (
     <Instrument
-      label="Motor"
-      hint="Revisa el pipeline con la configuración guardada y manda los avisos por el canal de cada persona"
-      action={
-        <Button size="sm" onClick={run} disabled={running || disabledReason !== null}>
-          <PlayIcon aria-hidden /> {running ? "Corriendo…" : "Correr motor ahora"}
-        </Button>
-      }
+      label="Probar el motor"
+      hint="Revisa el pipeline con la configuración guardada"
     >
       <div className="space-y-3 px-4 py-3 text-sm">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <label className="flex items-center gap-2 text-xs text-muted-foreground">
-            <Switch
-              checked={repeat}
-              onCheckedChange={setRepeat}
-              aria-label="Repetir avisos ya enviados"
-            />
-            Repetir avisos ya enviados
-          </label>
-          {disabledReason && (
-            <p className="text-xs text-muted-foreground">{disabledReason}</p>
-          )}
+        <div className="grid gap-x-8 gap-y-4 md:grid-cols-2">
+          <div className="space-y-2">
+            <Button size="sm" onClick={rehearse} disabled={running || disabledReason !== null}>
+              <EyeIcon aria-hidden /> {running ? "Revisando…" : "Ensayar sin mandar"}
+            </Button>
+            <p className="text-xs text-muted-foreground">
+              Enseña qué diría y a quién con los leads de hoy, sin contar el horario ni lo que ya se mandó. Puede tardar un minuto.
+            </p>
+            <label className="flex items-center gap-2 text-xs">
+              <Switch
+                checked={everyone}
+                onCheckedChange={setEveryone}
+                aria-label="Como si todos los asesores tuvieran los avisos prendidos"
+              />
+              Como si todos tuvieran los avisos prendidos
+            </label>
+          </div>
+          <div className="space-y-2">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={run}
+              disabled={running || disabledReason !== null}
+            >
+              <PlayIcon aria-hidden /> {running ? "Revisando…" : "Correr y mandar ahora"}
+            </Button>
+            <p className="text-xs text-muted-foreground">
+              Manda los avisos de verdad, igual que la corrida automática.
+            </p>
+            <label className="flex items-center gap-2 text-xs">
+              <Switch
+                checked={repeat}
+                onCheckedChange={setRepeat}
+                aria-label="Repetir avisos ya enviados"
+              />
+              Repetir avisos ya enviados
+            </label>
+          </div>
         </div>
+        {disabledReason && <p className="text-xs text-muted-foreground">{disabledReason}</p>}
         {result && <RunResultView result={result} />}
       </div>
     </Instrument>
@@ -109,7 +143,7 @@ function RunResultView({ result }: { result: RunSummary }) {
     <div className="space-y-2 border-t border-border pt-3">
       <div className="flex flex-wrap items-center gap-2">
         <StatusChip tone={result.mode === "real" ? "live" : result.mode === "prueba" ? "build" : "idle"}>
-          {result.mode === "real" ? "Envío real" : result.mode === "prueba" ? "Modo prueba" : "Simulado"}
+          {result.mode === "real" ? "Envío real" : result.mode === "prueba" ? "Modo prueba" : result.mode === "ensayo" ? "Ensayo: no se mandó nada" : "Simulado"}
         </StatusChip>
         <span className="num text-xs text-muted-foreground">
           {result.opportunities} oportunidades abiertas
@@ -132,7 +166,7 @@ function RunResultView({ result }: { result: RunSummary }) {
       )}
 
       {result.messages.length > 0 ? (
-        <ul className="space-y-1">
+        <ul className="space-y-3">
           {result.messages.map((m, i) => (
             <li key={i} className="flex flex-wrap items-center gap-2">
               <StatusChip
@@ -144,9 +178,11 @@ function RunResultView({ result }: { result: RunSummary }) {
                     ? "Falló"
                     : m.status === "logged"
                       ? "Solo bitácora"
-                      : "Simulado"}
+                      : result.mode === "ensayo"
+                        ? "Saldría"
+                        : "Simulado"}
               </StatusChip>
-              <span>{m.recipient}</span>
+              <span className="font-medium">{m.recipient}</span>
               {m.channel === "email" && (
                 <span className="text-xs text-muted-foreground">por correo</span>
               )}
@@ -154,6 +190,11 @@ function RunResultView({ result }: { result: RunSummary }) {
                 {m.alerts} {m.alerts === 1 ? "aviso" : "avisos"}
               </span>
               {m.error && <span className="text-xs text-destructive">{m.error}</span>}
+              {m.body && (
+                <p className="basis-full rounded-lg sm:mr-[30%] border border-primary/25 bg-primary/10 px-3.5 py-2.5 leading-relaxed break-words whitespace-pre-wrap">
+                  <WhatsAppText text={m.body} />
+                </p>
+              )}
             </li>
           ))}
         </ul>

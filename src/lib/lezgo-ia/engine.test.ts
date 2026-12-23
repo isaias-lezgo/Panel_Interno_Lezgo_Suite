@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import type { Advisor, Pipeline } from "@/data/lezgo-ia"
 
-import { defaultAccountConfig, type AccountConfig } from "./config"
+import { defaultAccountConfig, rehearsalConfig, type AccountConfig } from "./config"
 import {
   composeMessage,
   detectAlerts,
@@ -11,6 +11,8 @@ import {
   leadReply,
   planDeliveries,
   splitMessage,
+  teamFollowUp,
+  type Alert,
   type EngineAppointment,
   type EngineOpportunity,
 } from "./engine"
@@ -147,6 +149,7 @@ describe("detectAlerts", () => {
     const at = (option: string) =>
       detect([], account({ settings: { dailySummary: { enabled: true, option } } }))
     expect(at("09:00")).toMatchObject([{ kind: "dailySummary", key: "summary:2026-09-23" }])
+    expect(at("09:00")[0].line).toContain("Ningún lead pide atención")
     expect(at("18:00")).toEqual([])
   })
 
@@ -165,8 +168,6 @@ describe("detectAlerts", () => {
       [
         "1234 oportunidades abiertas; revisé 1, 1 nueva en las últimas 24 h",
         "1 lead nuevo sin primer contacto",
-        "0 leads sin contestar",
-        "0 oportunidades sin movimiento en su etapa",
         "1 aviso no sale: es de asesores con los avisos apagados",
       ].join("\n"),
     )
@@ -327,10 +328,7 @@ describe("resumen con periodo vigilado y visitas", () => {
     })
     expect(alerts.at(-1)?.line.split("\n")).toEqual([
       "3030 oportunidades abiertas; vigilo las 2 de los últimos 90 días, 0 nuevas en las últimas 24 h",
-      "0 leads nuevos sin primer contacto",
-      "0 leads sin contestar",
-      "0 oportunidades sin movimiento en su etapa",
-      "0 visitas por venir hoy",
+      "Ningún lead pide atención",
     ])
   })
 })
@@ -456,9 +454,29 @@ describe("composeMessage", () => {
       [
         "[Prueba → Ana López · asesor]",
         "Hola Ana, soy Asistente Lezgo. Te dejo lo pendiente:",
-        "*Lead nuevo sin primer contacto* (1)\n• Juan Ruiz: entró hace 45 min",
+        "*Lead nuevo sin primer contacto* (1)\n• Juan Ruiz: entró hace 45 min\nEscríbeles ya: mientras más rápido, más contestan.",
       ].join("\n\n"),
     )
+    const closing = (offer: { replies: boolean; writes: boolean }) =>
+      composeMessage({ delivery, voice: null, test: false, offer }).split("\n\n").at(-1)
+    expect(closing({ replies: false, writes: true })).toContain("Escríbeles ya")
+    expect(closing({ replies: true, writes: false })).toBe(
+      "Dime un nombre y te cuento en qué se quedaron o te redacto el mensaje.",
+    )
+    expect(closing({ replies: true, writes: true })).toContain("lo marco como perdido")
+  })
+
+  it("al gerente le dice que asigne los leads sin asesor, no que les escriba", () => {
+    const [delivery] = planDeliveries({
+      alerts: detect([opp({ assignedTo: null, createdAt: ago(45 * MIN), firstContactAt: null })]),
+      account: account(),
+      advisors,
+      at: now,
+      sentKeys: new Set(),
+    }).deliveries
+    const text = composeMessage({ delivery, voice: null, test: false, offer: { replies: true, writes: true } })
+    expect(text).toContain("Asígnalos a un asesor para que hoy les escriba.")
+    expect(text).toContain("los leads de cualquier asesor")
   })
 })
 
@@ -486,5 +504,95 @@ describe("splitMessage", () => {
     expect(parts.join("\n")).toBe(text)
     // Ningún renglón queda a medias.
     for (const part of parts) expect(part.endsWith("?") || part.endsWith("*")).toBe(true)
+  })
+})
+
+describe("teamFollowUp", () => {
+  const team = [
+    advisor("ana", "Ana López"),
+    advisor("beto", "Beto Ruiz"),
+    advisor("luis", "Luis Pérez", "admin"),
+  ]
+  const alert = (n: number, userId = "ana"): Alert => ({
+    key: `abandoned:${userId}${n}:x`,
+    kind: "abandonedLead",
+    settingId: "abandonedLead",
+    userId,
+    line: `Lead ${n}: 4 días sin contestar`,
+    opportunityId: `${userId}${n}`,
+  })
+  const alerts = [1, 2, 3].map((n) => alert(n))
+  const sent = (ms: number) => new Map(alerts.map((a) => [a.key, ago(ms)]))
+  const run = (over: Partial<Parameters<typeof teamFollowUp>[0]> = {}) =>
+    teamFollowUp({ now, account: account(), advisors: team, alerts, sentAt: sent(2 * DAY), ...over })
+
+  it("le dice al gerente quién no da seguimiento y qué pedirle", () => {
+    const result = run()!
+    expect(result).toMatchObject({ key: "team:2026-09-23", userId: "manager" })
+    expect(result.line).toContain("Ana López: 3 leads sin seguimiento (ya le avisé y siguen igual)")
+    expect(result.line).toContain("Te recomiendo empezar por Ana: pídele")
+  })
+
+  it("le da un día al asesor antes de contarle al gerente", () => {
+    expect(run({ sentAt: sent(5 * HOUR) })).toBeNull()
+    expect(run({ sentAt: new Map() })).toBeNull()
+  })
+
+  it("no molesta por uno o dos leads, ni por quien está de vacaciones", () => {
+    expect(run({ alerts: alerts.slice(0, 2) })).toBeNull()
+    const away = { from: "2026-09-20", to: "2026-09-30", coverage: "manager" }
+    const config = account()
+    config.advisors.ana.away = away
+    expect(run({ account: config })).toBeNull()
+  })
+
+  it("si tiene los avisos apagados lo dice, aunque nunca se le haya avisado", () => {
+    const beto = [1, 2, 3, 4].map((n) => alert(n, "beto"))
+    const line = run({ alerts: [...alerts, ...beto] })!.line
+    expect(line).toContain("Beto Ruiz: 4 leads sin seguimiento (tiene los avisos apagados")
+    expect(line).toContain("empezar por Beto")
+  })
+
+  it("respeta la hora del resumen, el interruptor y el usted", () => {
+    expect(run({ now: new Date("2026-09-23T13:00:00Z") })).toBeNull()
+    expect(run({ account: account({ settings: { teamFollowUp: { enabled: false } } }) })).toBeNull()
+    const voice = { agentName: "Vale", formality: "usted" as const }
+    expect(run({ account: account({ voice }) })!.line).toContain("Le recomiendo empezar por Ana: pídale")
+  })
+})
+
+describe("rehearsalConfig", () => {
+  it("prende la IA y a todos sin tocar lo guardado", () => {
+    const saved = account({ status: "paused", advisors: {} })
+    const plan = (everyone: boolean) =>
+      planDeliveries({
+        alerts: detectAlerts({
+          now,
+          account: rehearsalConfig(saved, { userIds: ["ana"], everyone }),
+          pipelines,
+          advisors,
+          opportunities: [
+            opp({ conversation: { lastMessageAt: ago(3 * DAY), lastDirection: "outbound" } }),
+          ],
+        }),
+        account: rehearsalConfig(saved, { userIds: ["ana"], everyone }),
+        advisors,
+        // Domingo a las 3 de la mañana: un ensayo no espera al horario.
+        at: new Date("2026-09-27T09:00:00Z"),
+        sentKeys: new Set(),
+      })
+    expect(plan(true).deliveries).toHaveLength(1)
+    expect(plan(false).skipped[0].reason).toBe("avisos-apagados")
+    expect(saved.status).toBe("paused")
+    // Y enseña el resumen aunque falte para su hora.
+    const early = account({ settings: { dailySummary: { enabled: true, option: "18:00" } } })
+    const kinds = detectAlerts({
+      now,
+      account: rehearsalConfig(early, { userIds: [], everyone: true }),
+      pipelines,
+      advisors,
+      opportunities: [],
+    }).map((a) => a.kind)
+    expect(kinds).toEqual(["dailySummary"])
   })
 })

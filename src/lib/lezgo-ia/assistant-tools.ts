@@ -17,7 +17,7 @@ import {
   type ActionDetail,
   type AssistantAction,
 } from "./actions"
-import { cleanBody } from "./assistant"
+import { cleanBody, matchAdvisor } from "./assistant"
 import { elapsed } from "./engine"
 import { ghlDate, windowLabel, windowStart } from "./window"
 
@@ -41,7 +41,7 @@ import { ghlDate, windowLabel, windowStart } from "./window"
  * `executeAction` solo corre si esa propuesta es de un turno anterior—, así
  * que entre proponer y hacer siempre hay un mensaje del asesor. En modo
  * "free" se ejecuta directo. Cada cosa hecha deja su renglón `action`, que
- * es lo que muestra la Bitácora.
+ * es lo que muestra Conversaciones.
  */
 export type AssistantWrites = {
   mode: "confirm" | "free"
@@ -89,6 +89,17 @@ export function assistantTools(input: {
     return opportunity
   }
 
+  /** El asesor que se llama así. Con dos parecidos se pregunta, no se adivina. */
+  const advisorCalled = (name: string) => {
+    const found = matchAdvisor(name, input.advisorName)
+    if (found.length === 1) return found[0].id
+    throw new Error(
+      found.length === 0
+        ? `Ningún asesor se llama "${name}". Los del equipo: ${[...input.advisorName.values()].join(", ")}.`
+        : `Hay varios: ${found.map((a) => a.name).join(", ")}. Pregunta cuál.`,
+    )
+  }
+
   const row = (o: GhlOpportunity) => {
     const since = Date.parse(o.lastStageChangeAt ?? o.createdAt ?? "")
     return {
@@ -113,6 +124,17 @@ export function assistantTools(input: {
       inputSchema: z.object({
         query: z.string().trim().min(1).max(80).optional(),
         limit: z.number().int().min(1).max(40).optional(),
+        ...(assignedTo === null
+          ? {
+              asesor: z
+                .string()
+                .trim()
+                .min(2)
+                .max(80)
+                .optional()
+                .describe("Nombre o parte del nombre de un asesor, para ver solo sus leads."),
+            }
+          : {}),
         incluirAnteriores: z
           .boolean()
           .optional()
@@ -122,14 +144,18 @@ export function assistantTools(input: {
           .optional()
           .describe("Por fecha de creación. Por defecto, recientes."),
       }),
-      execute: ({ query, limit, incluirAnteriores, orden }) =>
+      execute: ({ query, limit, incluirAnteriores, orden, ...rest }) =>
         attempt(async () => {
+          const owner =
+            assignedTo ?? ("asesor" in rest && typeof rest.asesor === "string"
+              ? advisorCalled(rest.asesor)
+              : undefined)
           const since = query || incluirAnteriores ? null : windowStart(now, input.watchDays)
           const search = (extra: { date?: string; limit: number }) =>
             client.searchOpportunities({
               locationId,
               status: "open",
-              assignedTo: assignedTo ?? undefined,
+              assignedTo: owner,
               query,
               order: orden === "antiguas" ? "added_asc" : undefined,
               ...extra,

@@ -1,9 +1,10 @@
 /**
  * Tipos y datos de ejemplo de Lezgo IA. Con GoHighLevel conectado, las
  * subcuentas y sus asesores salen de GHL (`getLezgoIaData` en el
- * repositorio); lo que la IA todavía no produce —métricas, hilos, bitácora—
- * llega vacío. Sin GHL, la vista cae a este demo.
+ * repositorio) y lo que pasó, de la bitácora. Sin GHL, la vista cae a este demo.
  */
+
+import type { AccountRuns } from "@/lib/lezgo-ia/run-log"
 
 import type { GhlAction } from "./lezgo-ia-ops"
 import { formatInMexico } from "@/lib/time"
@@ -256,6 +257,13 @@ export const settingGroups: SettingGroup[] = [
         ],
       },
       {
+        id: "teamFollowUp",
+        label: "Seguimiento del equipo",
+        description:
+          "Le dice al gerente qué asesor tiene 3 leads o más sin atender y qué pedirle. Una vez al día, a la hora del resumen.",
+        control: "switch",
+      },
+      {
         id: "hotLeads",
         label: "Detección de leads calientes",
         description:
@@ -355,6 +363,7 @@ export const baseSettings: SettingValues = {
   watchWindow: { enabled: true, option: "90" },
   analysisFrequency: { enabled: true, option: "1h" },
   dailySummary: { enabled: true, option: "09:00" },
+  teamFollowUp: { enabled: true },
   hotLeads: { enabled: true },
   channel: { enabled: true, option: "whatsapp" },
   workDays: { enabled: true, option: "ls" },
@@ -777,9 +786,14 @@ export type Thread = {
   recipientName?: string
   /** Solo en hilos que vienen del motor: qué pasó con el WhatsApp. */
   delivery?: { status: "sent" | "failed" | "simulated" | "logged"; error?: string }
+  /** Salió en modo prueba: le llegó al contacto de pruebas, no a esta persona. */
+  test?: boolean
+  /** Oportunidades de las que habla el aviso, y cuáles ya se atendieron. */
+  leads?: string[]
+  attended?: string[]
 }
 
-export const threads: Thread[] = [
+const demoThreads: Thread[] = [
   {
     id: "t-01",
     subaccountId: "altavista",
@@ -1136,6 +1150,63 @@ export function clockTime(iso: string) {
   return formatInMexico(iso, "es-MX", { hour: "2-digit", minute: "2-digit" })
 }
 
+/** De qué lead habla cada aviso de ejemplo, y si se atendió. */
+const demoLeads: Record<string, { leads: string[]; attended: string[] }> = {
+  "t-01": { leads: ["ibarra"], attended: [] },
+  "t-04": { leads: ["salinas"], attended: [] },
+  "t-06": { leads: ["aceves"], attended: ["aceves"] },
+  "t-09": { leads: ["reed"], attended: ["reed"] },
+}
+
+export const threads: Thread[] = demoThreads.map((t) =>
+  t.kind === "question" ? t : { ...t, delivery: { status: "sent" }, ...demoLeads[t.id] },
+)
+
+export const demoRuns: AccountRuns[] = [
+  {
+    subaccountId: "altavista",
+    ok24h: 168,
+    failed24h: 0,
+    lastOkAt: "2026-09-17T11:34-06:00",
+    lastFailure: null,
+    full: {
+      at: "2026-09-17T11:05-06:00",
+      stats: {
+        opportunities: 96,
+        totalOpen: 121,
+        watchDays: 90,
+        visits: 4,
+        alerts: 11,
+        leads: 9,
+        fates: { enviado: 2, "ya-avisado": 6, "avisos-apagados": 3 },
+        muted: { "alt-5": 3 },
+        attended: 1,
+      },
+    },
+  },
+  {
+    subaccountId: "casas-del-valle",
+    ok24h: 150,
+    failed24h: 0,
+    lastOkAt: "2026-09-17T11:35-06:00",
+    lastFailure: null,
+    full: {
+      at: "2026-09-17T08:30-06:00",
+      stats: {
+        opportunities: 58,
+        totalOpen: 65,
+        watchDays: 90,
+        visits: 3,
+        alerts: 5,
+        leads: 4,
+        fates: { enviado: 1, "ya-avisado": 4 },
+        muted: {},
+        attended: 1,
+      },
+    },
+  },
+]
+
 /** Lo que la vista necesita, venga de GHL o del demo. */
 export type LezgoIaData = {
   source: "ghl" | "demo"
@@ -1144,6 +1215,10 @@ export type LezgoIaData = {
   subaccounts: Subaccount[]
   threads: Thread[]
   actions: GhlAction[]
+  /** Cómo le va al motor, una entrada por subcuenta que ha corrido. */
+  runs: AccountRuns[]
+  /** No se pudo leer la bitácora: lo de abajo está incompleto, no vacío. */
+  logUnread: boolean
   /**
    * Lo que el asistente ha gastado en la API de Anthropic, estimado a precio
    * de lista, en millonésimas de USD. `unpriced` son llamadas de un modelo

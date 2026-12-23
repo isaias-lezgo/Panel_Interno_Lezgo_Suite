@@ -31,6 +31,7 @@ import {
   listSubscriptionLinks,
   listSubscriptionOptions,
 } from "@/lib/repository"
+import { attentionOf, funnelOf, verdictOf } from "@/lib/lezgo-ia/health"
 import {
   MEMBERSHIPS,
   type ClientRow,
@@ -593,11 +594,16 @@ export const panelTools = {
         note:
           data.source === "demo"
             ? "Datos de ejemplo: GHL o Neon no están conectados."
-            : "La IA todavía no corre: métricas, hilos y bitácora llegan vacíos a propósito.",
+            : "El motor corre solo en las subcuentas con status active. `health` es su estado ahora mismo; en modo prueba los avisos llegan a un contacto de pruebas, no a los asesores.",
       }
       if (!subaccount) {
         return {
           ...meta,
+          health: {
+            ...verdictOf(data),
+            funnel: funnelOf(data),
+            needsAttention: attentionOf(data).map(({ title, detail }) => ({ title, detail })),
+          },
           subaccounts: data.subaccounts.map((s) => ({
             id: s.ghlLocationId,
             name: s.name,

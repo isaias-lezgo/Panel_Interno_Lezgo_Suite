@@ -23,7 +23,6 @@ import {
   iaRoleLabel,
   iaRoleOf,
   overriddenKeys,
-  relativeTime,
   type Advisor,
   type IaRole,
   type SettingValues,
@@ -35,12 +34,10 @@ export function AdvisorsTable({
   advisors,
   teamSettings,
   selectedId,
-  now,
   onSelect,
   onAlertsChange,
   onRoleChange,
 }: {
-  now: string
   advisors: Advisor[]
   teamSettings: SettingValues
   /** Asesor cuyos ajustes se están editando, si no es el equipo. */
@@ -57,16 +54,12 @@ export function AdvisorsTable({
           <TableHead className="pl-4">Asesor</TableHead>
           <TableHead>Rol en Lezgo IA</TableHead>
           <TableHead className="text-right">Leads</TableHead>
-          <TableHead className="text-right">Responde en</TableHead>
-          <TableHead>Última actividad</TableHead>
           <TableHead className="text-right">Avisos de IA</TableHead>
           <TableHead className="pr-4 text-right">Ajustes</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
         {advisors.map((advisor) => {
-          const minutes = advisor.responseMinutes
-          const slow = minutes !== null && minutes > 45
           const own = overriddenKeys(teamSettings, advisor).length
           const selected = advisor.id === selectedId
           return (
@@ -106,22 +99,6 @@ export function AdvisorsTable({
                 )}
               >
                 {advisor.activeLeads ?? "—"}
-              </TableCell>
-              <TableCell
-                className={cn(
-                  "num text-right",
-                  slow && "text-status-warn",
-                  !minutes && "text-muted-foreground",
-                )}
-              >
-                {!minutes
-                  ? "—"
-                  : minutes >= 60
-                    ? `${Math.round(minutes / 60)} h`
-                    : `${minutes} min`}
-              </TableCell>
-              <TableCell className="num text-muted-foreground">
-                {relativeTime(advisor.lastActiveAt, now)}
               </TableCell>
               <TableCell className="text-right">
                 <Switch

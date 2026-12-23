@@ -80,6 +80,7 @@ export type AlertKind =
   | "suggestLost"
   | "stageIdle"
   | "dailySummary"
+  | "teamFollowUp"
 
 export type Alert = {
   /** Identifica el aviso entre corridas: lo que ya salió no se repite. */
@@ -109,6 +110,7 @@ export const alertKindLabel: Record<AlertKind, string> = {
   suggestLost: "Propuestos para perdido",
   stageIdle: "Sin movimiento en su etapa",
   dailySummary: "Resumen del día",
+  teamFollowUp: "Seguimiento del equipo",
 }
 
 const MIN = 60_000
@@ -228,7 +230,7 @@ export function detectAlerts(input: {
 
   for (const opp of opportunities) {
     const owner = opp.assignedTo ?? "manager"
-    const who = opp.assignedTo ? opp.contactName : `${opp.contactName} (sin asignar)`
+    const who = opp.assignedTo ? opp.contactName : `${opp.contactName} ${UNASSIGNED}`
     const settings = resolveAdvisor(account, owner).settings
     const option = (id: string, fallback: number) =>
       Number(settings[id]?.option ?? fallback) || fallback
@@ -423,17 +425,20 @@ function dailySummary(input: {
   const muted = alerts.filter(
     (a) => a.userId !== "manager" && !resolveAdvisor(account, a.userId).alerts,
   ).length
+  const unanswered = count("abandonedLead") + count("suggestLost")
+  // Solo lo que hay: una lista de ceros es lo que enseña a no leer el resumen.
+  const pending = [
+    [count("hotLead"), "lead caliente", "leads calientes", "esperando respuesta"],
+    [count("newLeadUntouched"), "lead nuevo", "leads nuevos", "sin primer contacto"],
+    [unanswered, "lead", "leads", "sin contestar"],
+    [count("stageIdle"), "oportunidad", "oportunidades", "sin movimiento en su etapa"],
+  ] as const
+  const visits = input.visitsToday ?? 0
   const lines = [
     `${open}, ${plural(fresh, "nueva", "nuevas")} en las últimas 24 h`,
-    plural(count("newLeadUntouched"), "lead nuevo", "leads nuevos") + " sin primer contacto",
-    ...(count("hotLead") > 0
-      ? [plural(count("hotLead"), "lead caliente", "leads calientes") + " esperando respuesta"]
-      : []),
-    plural(count("abandonedLead") + count("suggestLost"), "lead", "leads") + " sin contestar",
-    plural(count("stageIdle"), "oportunidad", "oportunidades") + " sin movimiento en su etapa",
-    ...(input.visitsToday === undefined
-      ? []
-      : [plural(input.visitsToday, "visita", "visitas") + " por venir hoy"]),
+    ...(pending.every(([n]) => n === 0) ? ["Ningún lead pide atención"] : []),
+    ...pending.flatMap(([n, one, many, what]) => (n > 0 ? [`${plural(n, one, many)} ${what}`] : [])),
+    ...(visits > 0 ? [plural(visits, "visita", "visitas") + " por venir hoy"] : []),
     ...(muted > 0
       ? [
           plural(muted, "aviso no sale: es", "avisos no salen: son") +
@@ -445,6 +450,84 @@ function dailySummary(input: {
     key: `summary:${local.date}`,
     kind: "dailySummary",
     settingId: "dailySummary",
+    userId: "manager",
+    line: lines.join("\n"),
+  }
+}
+
+/* ------------------------------------------------- seguimiento del equipo */
+
+/** Con menos leads sin atender que esto, no se le dice al gerente. */
+export const MIN_NEGLECTED = 3
+/** Asesores que se nombran en un aviso; de los demás se dice cuántos son. */
+const MAX_NAMED = 3
+/** Tiempo que tiene el asesor para reaccionar antes de contarle al gerente. */
+const GRACE_MS = DAY
+/** Lo que es seguimiento pendiente del asesor. */
+const NEGLECT_KINDS: AlertKind[] = ["newLeadUntouched", "abandonedLead", "suggestLost", "stageIdle"]
+
+/**
+ * Lo que el gerente necesita saber de su equipo: qué asesor no está dando
+ * seguimiento y qué pedirle. Cuenta un lead cuando el motor lo **sigue**
+ * detectando y al asesor se le avisó hace más de un día —la llave de un aviso
+ * cambia en cuanto alguien atiende al lead, así que seguir igual es no haber
+ * hecho nada—, o cuando el asesor tiene los avisos apagados y nadie se lo ha
+ * dicho. Un aviso al día, a la hora del resumen, con quien más tiene primero.
+ */
+export function teamFollowUp(input: {
+  now: Date
+  account: AccountConfig
+  advisors: Advisor[]
+  alerts: Alert[]
+  /** Llave → cuándo salió por primera vez. */
+  sentAt: Map<string, string>
+}): Alert | null {
+  const { now, account } = input
+  const settings = resolveAdvisor(account, "manager").settings
+  const local = localTime(now, account.timezone)
+  if (!settings.teamFollowUp?.enabled || local.time < (settings.dailySummary?.option ?? "09:00")) {
+    return null
+  }
+
+  const team = input.advisors
+    .filter((a) => iaRoleOf(a) === "advisor")
+    .flatMap((advisor) => {
+      const own = resolveAdvisor(account, advisor.id)
+      const away = own.away && own.away.from <= local.date && local.date <= own.away.to
+      if (away) return []
+      const leads = new Map<string, string>()
+      for (const alert of input.alerts) {
+        if (alert.userId !== advisor.id || !alert.opportunityId) continue
+        if (!NEGLECT_KINDS.includes(alert.kind)) continue
+        const sent = input.sentAt.get(alert.key)
+        const ignored = sent !== undefined && now.getTime() - Date.parse(sent) >= GRACE_MS
+        if ((ignored || !own.alerts) && !leads.has(alert.opportunityId)) {
+          leads.set(alert.opportunityId, alert.line)
+        }
+      }
+      return leads.size < MIN_NEGLECTED
+        ? []
+        : [{ name: advisor.name, told: own.alerts, leads: [...leads.values()] }]
+    })
+    .sort((a, b) => b.leads.length - a.leads.length)
+  if (team.length === 0) return null
+
+  const usted = account.voice?.formality === "usted"
+  const lines = team.slice(0, MAX_NAMED).map(({ name, told, leads }) => {
+    const why = told ? "ya le avisé y siguen igual" : "tiene los avisos apagados, no se lo he dicho"
+    return `• ${name}: ${leads.length} leads sin seguimiento (${why}). Por ejemplo, ${leads[0].replace(/\.$/, "")}.`
+  })
+  if (team.length > MAX_NAMED) {
+    lines.push(`Y ${plural(team.length - MAX_NAMED, "asesor más", "asesores más")} en la misma situación.`)
+  }
+  const first = team[0].name.split(" ")[0]
+  lines.push(
+    `${usted ? "Le" : "Te"} recomiendo empezar por ${first}: ${usted ? "pídale" : "pídele"} que hoy les escriba o que marque como perdidos los que ya no van.`,
+  )
+  return {
+    key: `team:${local.date}`,
+    kind: "teamFollowUp",
+    settingId: "teamFollowUp",
     userId: "manager",
     line: lines.join("\n"),
   }
@@ -471,7 +554,7 @@ export type Delivery = {
 export type DeliveryPlan = {
   deliveries: Delivery[]
   /** Fuera de horario o día no laborable: se vuelven a intentar en la siguiente corrida. */
-  deferred: Alert[]
+  deferred: DeliveryPlan["skipped"]
   /** Descartados, con su razón. */
   skipped: { alert: Alert; reason: Exclude<NotifyDecision, { send: true }>["reason"] }[]
   /** Ya salieron en una corrida anterior. */
@@ -520,8 +603,7 @@ export function planDeliveries(input: {
       at,
     })
     if (!decision.send) {
-      if (decision.deferred) plan.deferred.push(alert)
-      else plan.skipped.push({ alert, reason: decision.reason })
+      (decision.deferred ? plan.deferred : plan.skipped).push({ alert, reason: decision.reason })
       continue
     }
 
@@ -580,6 +662,7 @@ function recipientFor(
 
 const order: AlertKind[] = [
   "dailySummary",
+  "teamFollowUp",
   "visitReminder",
   "newLeadUntouched",
   "hotLead",
@@ -587,6 +670,55 @@ const order: AlertKind[] = [
   "abandonedLead",
   "suggestLost",
 ]
+
+/** Qué puede contestar el asistente si le responden al aviso. */
+export type Offer = {
+  /** Hay quien conteste por ese canal y la subcuenta lo tiene prendido. */
+  replies: boolean
+  /** Además puede crear tareas y marcar perdidos si se lo piden. */
+  writes: boolean
+}
+
+/** Marca de los leads sin asesor en su renglón. */
+const UNASSIGNED = "(sin asignar)"
+
+/** Qué hacer con cada tipo de aviso, para quien no sabe por dónde empezar. */
+const nextStep: Partial<Record<AlertKind, { tu: string; usted: string }>> = {
+  newLeadUntouched: {
+    tu: "Escríbeles ya: mientras más rápido, más contestan.",
+    usted: "Escríbales ya: mientras más rápido, más contestan.",
+  },
+  hotLead: {
+    tu: "Contéstales primero a ellos.",
+    usted: "Contésteles primero a ellos.",
+  },
+  abandonedLead: {
+    tu: "Mándales hoy un mensaje corto para saber si siguen interesados.",
+    usted: "Mándeles hoy un mensaje corto para saber si siguen interesados.",
+  },
+  suggestLost: {
+    tu: "Haz un último intento o márcalos como perdidos.",
+    usted: "Haga un último intento o márquelos como perdidos.",
+  },
+}
+
+/** Lo que se le puede pedir a la IA después de este aviso; `null` si nadie contestaría. */
+function offerLine(delivery: Delivery, usted: boolean, offer: Offer): string | null {
+  if (!offer.replies) return null
+  if (delivery.recipient.role === "gerente") {
+    return usted
+      ? "Pregúnteme por los leads de cualquier asesor y le paso la lista."
+      : "Pregúntame por los leads de cualquier asesor y te paso la lista."
+  }
+  if (!delivery.alerts.some((a) => a.opportunityId)) return null
+  const ask = usted
+    ? "Dígame un nombre y le cuento en qué se quedaron o le redacto el mensaje"
+    : "Dime un nombre y te cuento en qué se quedaron o te redacto el mensaje"
+  if (!offer.writes) return `${ask}.`
+  return usted
+    ? `${ask}. Si alguno ya no va, dígame y lo marco como perdido.`
+    : `${ask}. Si alguno ya no va, dime y lo marco como perdido.`
+}
 
 /**
  * El WhatsApp de un destinatario: un saludo y un bloque por tipo de aviso.
@@ -599,8 +731,11 @@ export function composeMessage(input: {
   delivery: Delivery
   voice: Voice | null
   test: boolean
+  /** Sin esto no se ofrece nada: prometer una respuesta que no llega es peor. */
+  offer?: Offer
 }): string {
   const { delivery, voice, test } = input
+  const usted = voice?.formality === "usted"
   const { recipient } = delivery
   const parts: string[] = []
 
@@ -614,14 +749,21 @@ export function composeMessage(input: {
 
   const first = recipient.role === "gerente" ? "" : ` ${recipient.name.split(" ")[0]}`
   const agent = voice?.agentName ? `, soy ${voice.agentName}` : ""
-  const lead = voice?.formality === "usted" ? "Le dejo lo pendiente:" : "Te dejo lo pendiente:"
+  const lead = usted ? "Le dejo lo pendiente:" : "Te dejo lo pendiente:"
   parts.push(`Hola${first}${agent}. ${lead}`)
 
   for (const kind of order) {
     const lines = delivery.alerts.filter((a) => a.kind === kind).map((a) => a.line)
     if (lines.length === 0) continue
-    const shown = lines.map((l) => (kind === "dailySummary" ? l : `• ${l}`))
-    const count = kind === "dailySummary" ? "" : ` (${lines.length})`
+    const whole = kind === "dailySummary" || kind === "teamFollowUp"
+    const shown = lines.map((l) => (whole ? l : `• ${l}`))
+    const count = whole ? "" : ` (${lines.length})`
+    // Al gerente le llegan los que no tienen asesor: lo suyo es asignarlos.
+    const orphans = recipient.role === "gerente" && lines.every((l) => l.includes(UNASSIGNED))
+    const step = orphans
+      ? `${usted ? "Asígnelos" : "Asígnalos"} a un asesor para que hoy les escriba.`
+      : nextStep[kind]?.[usted ? "usted" : "tu"]
+    if (step) shown.push(step)
     parts.push(`*${alertKindLabel[kind]}*${count}\n${shown.join("\n")}`)
   }
 
@@ -633,11 +775,14 @@ export function composeMessage(input: {
         ? "Hay 1 oportunidad más que necesita atención."
         : `Hay ${delivery.more} oportunidades más que necesitan atención.`
     const ask =
-      voice?.formality === "usted"
+      usted
         ? `Arregle ${these} primero y luego le ayudo con el resto.`
         : `Arregla ${these} primero y luego te ayudo con el resto.`
     parts.push(`${rest} ${ask}`)
   }
+
+  const offer = input.offer && offerLine(delivery, usted, input.offer)
+  if (offer) parts.push(offer)
 
   return parts.join("\n\n")
 }

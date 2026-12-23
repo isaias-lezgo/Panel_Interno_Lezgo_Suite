@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import {
   cleanBody,
   leadScope,
+  matchAdvisor,
   parseInbound,
   pendingQuestion,
   transcript,
@@ -100,5 +101,19 @@ describe("leadScope", () => {
     expect(leadScope({ recipient: "u1", role: "user", crmScope: "team" })).toEqual({ assignedTo: null })
     // Alguien que ya no está en GHL no hereda más alcance que el suyo.
     expect(leadScope({ recipient: "u1", role: null, crmScope: undefined })).toEqual({ assignedTo: "u1" })
+  })
+})
+
+describe("matchAdvisor", () => {
+  const team = new Map([
+    ["1", "Ana López"],
+    ["2", "Ana María Peña"],
+    ["3", "José Núñez"],
+  ])
+  it("encuentra sin acentos y no adivina entre dos parecidos", () => {
+    expect(matchAdvisor("jose nunez", team).map((a) => a.id)).toEqual(["3"])
+    expect(matchAdvisor("ana", team).map((a) => a.id)).toEqual(["1", "2"])
+    expect(matchAdvisor("Ana Lo", team).map((a) => a.id)).toEqual(["1"])
+    expect(matchAdvisor("Pedro", team)).toEqual([])
   })
 })

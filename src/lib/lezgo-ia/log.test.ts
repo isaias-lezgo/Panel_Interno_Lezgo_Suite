@@ -7,6 +7,8 @@ const row = (over: Partial<NotificationRow>): NotificationRow => ({
   id: `ln_${++n}`,
   ghlLocationId: "loc1",
   runId: "run_a",
+  key: "abandoned:opp1:2026-09-20T10:00:00.000Z",
+  testContactId: null,
   kind: "abandonedLead",
   recipient: "ana",
   recipientName: "Ana López",
@@ -46,6 +48,17 @@ describe("threadsFromNotifications", () => {
     ])
     expect(thread.subject).toBe("3 avisos")
     expect(thread.kind).toBe("alert")
+  })
+
+  it("junta los leads del mensaje con los que ya se atendieron", () => {
+    const other = "stage:opp2:s1:x"
+    const threads = threadsFromNotifications([
+      row({}),
+      row({ key: other, kind: "stageIdle" }),
+      row({ key: other, kind: "outcome", status: "done", body: "etapa" }),
+    ])
+    expect(threads).toHaveLength(1)
+    expect(threads[0]).toMatchObject({ leads: ["opp1", "opp2"], attended: ["opp2"], test: false })
   })
 
   it("pasa la fecha de Postgres a ISO", () => {

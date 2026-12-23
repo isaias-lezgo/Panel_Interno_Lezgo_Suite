@@ -11,16 +11,18 @@ import {
 import { ghlFor } from "@/lib/ghl/for-location"
 import { deliversByLine, sendFromLine, sendLezgoIaEmail } from "@/lib/ghl/lezgo-ia"
 import { createPacedReader } from "@/lib/ghl/pace"
-import { lezgoSuiteEnabled, sendEmail, sendWhatsApp } from "@/lib/ghl/lezgo-suite"
+import { LEZGO_SUITE_LOCATION_ID, lezgoSuiteEnabled, sendEmail, sendWhatsApp } from "@/lib/ghl/lezgo-suite"
 import { mapLimit } from "@/lib/map-limit"
 import {
   getLezgoIaConfig,
   getLezgoIaData,
   getLezgoIaDelivery,
-  getSentNotificationKeys,
+  getOpenOutcomes,
+  getSentNotifications,
 } from "@/lib/repository"
 
-import { channelFor, enabledForAnyone, type NotifyDecision } from "./config"
+import { writeMode } from "./actions"
+import { channelFor, enabledForAnyone, rehearsalConfig, type SkipReason } from "./config"
 import type { Pass } from "./schedule"
 import {
   composeMessage,
@@ -30,12 +32,15 @@ import {
   MAX_READ,
   planDeliveries,
   splitMessage,
+  teamFollowUp,
   type AlertKind,
   type Delivery,
   type EngineAppointment,
   type EngineOpportunity,
 } from "./engine"
 import { routeFor, routeReasonLabel } from "./lines"
+import { leadOfKey, outcomeId, outcomeOf, type LeadState, type OutcomeVia } from "./outcome"
+import type { AlertFate, RunStats } from "./run-log"
 import { ghlDate, watchDays, windowStart } from "./window"
 
 /**
@@ -54,7 +59,12 @@ import { ghlDate, watchDays, windowStart } from "./window"
  * bitácora, pero no manda nada.
  *
  * Lee de GHL y escribe solo dos cosas: los mensajes (WhatsApp o correo) y
- * su renglón en `lezgo_ia_notifications`.
+ * sus renglones en `lezgo_ia_notifications`: los avisos, la marca de la
+ * corrida con lo que pasó con cada uno, y qué avisos anteriores ya se
+ * atendieron. Una corrida que falla también deja su marca.
+ *
+ * Con `rehearse` es un ensayo: decide igual, pero no manda ni anota nada y
+ * devuelve el texto de cada mensaje.
  */
 
 /** Oportunidades abiertas que se leen por corrida (páginas de 100). */
@@ -78,7 +88,7 @@ export type RunSummary = {
   /** Rápida: solo leads del último día. Completa: todo lo que el motor lee. */
   pass: Pass
   /** `real`: a cada destinatario por su línea. */
-  mode: "real" | "prueba" | "simulado"
+  mode: "real" | "prueba" | "simulado" | "ensayo"
   /** La IA de la subcuenta no está activa: no se revisó nada. */
   inactive: boolean
   opportunities: number
@@ -98,6 +108,8 @@ export type RunSummary = {
     /** `logged`: su canal es "Sin mensaje", quedó solo en la bitácora. */
     status: "sent" | "failed" | "simulated" | "logged"
     error?: string
+    /** Solo en un ensayo: lo que diría. */
+    body?: string
   }[]
   /** Destinatarios que quedan para la siguiente corrida por el tope de mensajes. */
   postponed: number
@@ -110,15 +122,64 @@ export type RunSummary = {
   skipped: Partial<Record<SkipReason, number>>
 }
 
-type SkipReason = Exclude<NotifyDecision, { send: true }>["reason"]
-
 export type RunResult = RunSummary | { ok: false; error: string }
 
+export type RunOptions = {
+  repeat?: boolean
+  pass?: Pass
+  /**
+   * Ensayo: no manda ni anota nada, como si la IA estuviera activa y fuera
+   * hora de avisar. `everyone` supone que todos tienen los avisos prendidos.
+   */
+  rehearse?: { everyone: boolean }
+}
+
+/**
+ * Corre el motor y, si falla, lo deja anotado: sin ese renglón una subcuenta
+ * que GHL no deja leer se ve igual que una en la que no pasa nada.
+ */
 export async function runLezgoIa(
   locationId: string,
-  options: { repeat?: boolean; pass?: Pass } = {},
+  options: RunOptions = {},
 ): Promise<RunResult> {
+  try {
+    const result = await runOnce(locationId, options)
+    if (!result.ok && !options.rehearse) await recordFailure(locationId, options.pass, result.error)
+    return result
+  } catch (error) {
+    if (!options.rehearse) {
+      await recordFailure(locationId, options.pass, "El motor falló a la mitad.")
+    }
+    throw error
+  }
+}
+
+/**
+ * La llave es `fail:` y no `run:` a propósito: `run:` dice cuándo le tocó por
+ * última vez a la subcuenta, y una falla no debe retrasar el reintento.
+ */
+async function recordFailure(locationId: string, pass: Pass = "full", error: string) {
+  try {
+    await db?.insert(schema.lezgoIaNotifications).values({
+      id: `ln_run_${crypto.randomUUID()}`,
+      ghlLocationId: locationId,
+      runId: `run_${crypto.randomUUID()}`,
+      key: `fail:${pass}`,
+      kind: "run",
+      recipient: "system",
+      recipientName: "Motor",
+      status: "failed",
+      body: "",
+      error: error.slice(0, 500),
+    })
+  } catch (e) {
+    console.error("No se anotó la falla del motor de Lezgo IA", e)
+  }
+}
+
+async function runOnce(locationId: string, options: RunOptions): Promise<RunResult> {
   const pass = options.pass ?? "full"
+  const { rehearse } = options
   if (!db) return { ok: false, error: "Sin base de datos: el motor no corre en modo demo." }
   if (!lezgoSuiteEnabled()) {
     return { ok: false, error: "Falta GHL_LEZGO_SUITE_TOKEN: los avisos salen de esa subcuenta." }
@@ -132,13 +193,19 @@ export async function runLezgoIa(
 
   const byLine = deliversByLine()
   const testContactId = byLine ? null : process.env.LEZGO_IA_TEST_CONTACT_ID || null
-  const config = await getLezgoIaConfig(locationId, account.timezone)
+  const saved = await getLezgoIaConfig(locationId, account.timezone)
+  const config = rehearse
+    ? rehearsalConfig(saved, {
+        userIds: account.advisors.map((a) => a.id),
+        everyone: rehearse.everyone,
+      })
+    : saved
   const days = pass === "quick" ? 1 : watchDays(config.settings)
   const summary: RunSummary = {
     ok: true,
     location: account.name,
     pass,
-    mode: byLine ? "real" : testContactId ? "prueba" : "simulado",
+    mode: rehearse ? "ensayo" : byLine ? "real" : testContactId ? "prueba" : "simulado",
     inactive: config.status !== "active",
     opportunities: 0,
     truncated: false,
@@ -160,10 +227,11 @@ export async function runLezgoIa(
   let opportunities: EngineOpportunity[]
   let appointments: EngineAppointment[] | undefined
   let totalOpen = 0
+  // Un solo ritmo para toda la corrida: páginas, conversaciones y mensajes.
+  const paced = createPacedReader()
+  let client: GhlClient
   try {
-    const client = await ghlFor(locationId)
-    // Un solo ritmo para toda la corrida: páginas, conversaciones y mensajes.
-    const paced = createPacedReader()
+    client = await ghlFor(locationId)
     const since = windowStart(new Date(), days)
     const read = await readOpportunities(client, locationId, paced, since)
     summary.truncated = read.truncated
@@ -209,11 +277,18 @@ export async function runLezgoIa(
   // —silencios, etapas, resumen— es de la completa.
   const alerts =
     pass === "quick" ? detected.filter((a) => QUICK_KINDS.includes(a.kind)) : detected
+  const sentAt = await getSentNotifications(locationId, alerts.map((a) => a.key))
+  if (pass === "full") {
+    const team = teamFollowUp({ now, account: config, advisors: account.advisors, alerts, sentAt })
+    if (team) {
+      alerts.push(team)
+      for (const [key, at] of await getSentNotifications(locationId, [team.key])) sentAt.set(key, at)
+    }
+  }
   summary.alerts = alerts.length
 
-  const sentKeys = options.repeat
-    ? new Set<string>()
-    : await getSentNotificationKeys(locationId, alerts.map((a) => a.key))
+  // Un ensayo contesta "qué diría", también de lo que ya se avisó.
+  const sentKeys = options.repeat || rehearse ? new Set<string>() : new Set(sentAt.keys())
   const plan = planDeliveries({
     alerts,
     account: config,
@@ -271,15 +346,37 @@ export async function runLezgoIa(
     }
   }
   const outgoing = outbox.slice(0, MAX_MESSAGES)
+  const canWrite =
+    writeMode({
+      flag: process.env.LEZGO_IA_WRITE_ACTIONS,
+      internal: locationId === LEZGO_SUITE_LOCATION_ID,
+      crmWrite: config.settings.crmWrite?.option,
+    }) !== "off"
+  // Qué pasó con cada mensaje. "Gerente" pueden ser varias personas: basta con
+  // que a una le haya llegado.
+  const fateOf = new Map<Delivery, AlertFate>()
+  const settle = (delivery: Delivery, fate: AlertFate) => {
+    if (fateOf.get(delivery) !== "enviado") fateOf.set(delivery, fate)
+  }
+  for (const { delivery } of outbox.slice(MAX_MESSAGES)) settle(delivery, "tope")
   summary.postponed = outbox.length - outgoing.length
 
   for (const { delivery, name, channel, contactId, instance } of outgoing) {
-    const body = composeMessage({ delivery, voice: config.voice, test: Boolean(testContactId) })
+    const body = composeMessage({
+      delivery,
+      voice: config.voice,
+      test: Boolean(testContactId) && !rehearse,
+      // El asistente todavía no contesta por las líneas, solo en pruebas.
+      offer: {
+        replies: !byLine && channel === "whatsapp" && config.settings.crmQuestions?.enabled !== false,
+        writes: canWrite,
+      },
+    })
     let status: RunSummary["messages"][number]["status"] =
       channel === "log" ? "logged" : "simulated"
     let ghlMessageId: string | null = null
     let error: string | null = null
-    if (contactId && channel !== "log") {
+    if (contactId && channel !== "log" && !rehearse) {
       try {
         if (channel === "email") {
           const n = delivery.alerts.length
@@ -315,7 +412,10 @@ export async function runLezgoIa(
       channel,
       status,
       ...(error ? { error } : {}),
+      ...(rehearse ? { body } : {}),
     })
+    settle(delivery, fateOfStatus[status])
+    if (rehearse) continue
     await db.insert(schema.lezgoIaNotifications).values(
       delivery.alerts.map((alert) => ({
         id: `ln_${crypto.randomUUID()}`,
@@ -334,6 +434,18 @@ export async function runLezgoIa(
     )
   }
 
+  if (rehearse) return summary
+
+  // Solo en la completa: es la que lee todos los leads vigilados.
+  let attended: number | null = null
+  if (pass === "full") {
+    try {
+      attended = await recordOutcomes({ client, locationId, paced, opportunities, now })
+    } catch (error) {
+      console.error(`El motor de Lezgo IA no midió los avisos de ${locationId}`, error)
+    }
+  }
+
   // Marca de que esta subcuenta ya tuvo su pasada: el reparto del cron la usa
   // para saber a quién le toca. Si no se puede anotar, la corrida ya salió.
   try {
@@ -348,13 +460,17 @@ export async function runLezgoIa(
       status: "done",
       body: JSON.stringify({
         opportunities: summary.opportunities,
-        alerts: summary.alerts,
-        messages: summary.messages.length,
-        held: summary.held,
-        watchDays: summary.watchDays,
         totalOpen: summary.totalOpen,
+        watchDays: summary.watchDays,
         visits: summary.visits,
-      }),
+        alerts: summary.alerts,
+        leads: new Set(alerts.flatMap((a) => a.opportunityId ?? [])).size,
+        fates: countFates(plan, fateOf, summary.alerts),
+        muted: countBy(
+          plan.skipped.filter((s) => s.reason === "avisos-apagados").map((s) => s.alert.userId),
+        ),
+        attended,
+      } satisfies RunStats),
     })
   } catch (error) {
     console.error("No se anotó la corrida del motor de Lezgo IA", error)
@@ -363,11 +479,121 @@ export async function runLezgoIa(
   return summary
 }
 
+/* --------------------------------------------------------------- bitácora */
+
+const fateOfStatus = {
+  sent: "enviado",
+  failed: "fallo",
+  simulated: "simulado",
+  logged: "bitacora",
+} as const satisfies Record<RunSummary["messages"][number]["status"], AlertFate>
+
+const countBy = (values: string[]) => {
+  const counts: Record<string, number> = {}
+  for (const value of values) counts[value] = (counts[value] ?? 0) + 1
+  return counts
+}
+
+/** Cuántos avisos acabaron en qué. Lo que no cayó en ningún lado se quedó por el tope de leads. */
+function countFates(
+  plan: ReturnType<typeof planDeliveries>,
+  fateOf: Map<Delivery, AlertFate>,
+  total: number,
+) {
+  const fates: Partial<Record<AlertFate, number>> = {}
+  const add = (fate: AlertFate, n: number) => {
+    if (n > 0) fates[fate] = (fates[fate] ?? 0) + n
+  }
+  add("ya-avisado", plan.alreadySent)
+  for (const { reason } of [...plan.skipped, ...plan.deferred]) add(reason, 1)
+  for (const d of plan.deliveries) add(fateOf.get(d) ?? "sin-linea", d.alerts.length)
+  add("tope", total - Object.values(fates).reduce((sum, n) => sum + n, 0))
+  return fates
+}
+
+/** Leads que se leen uno por uno por corrida, porque ya no salen entre los vigilados. */
+const MAX_LOOKUPS = 20
+
+/**
+ * Busca, entre los avisos mandados que siguen sin resultado, los que el equipo
+ * ya atendió, y deja un renglón `outcome` por cada uno. Casi todo sale de lo
+ * que la corrida ya leyó; solo los que dejaron de estar abiertos se preguntan
+ * a GHL. Devuelve cuántos encontró.
+ */
+async function recordOutcomes(input: {
+  client: GhlClient
+  locationId: string
+  paced: PacedReader
+  opportunities: EngineOpportunity[]
+  now: Date
+}) {
+  const { client, locationId, paced } = input
+  const open = await getOpenOutcomes(locationId, input.now)
+  const states = new Map<string, LeadState>(
+    input.opportunities.map((o) => [
+      o.id,
+      {
+        status: "open",
+        lastStageChangeAt: o.lastStageChangeAt,
+        lastMessage: o.conversation && {
+          at: o.conversation.lastMessageAt,
+          direction: o.conversation.lastDirection,
+        },
+      },
+    ]),
+  )
+  const missing = [...new Set(open.flatMap((r) => leadOfKey(r.key) ?? []))].filter(
+    (id) => !states.has(id),
+  )
+  await mapLimit(missing.slice(0, MAX_LOOKUPS), CONCURRENCY, async (id) => {
+    try {
+      const { opportunity } = await paced(() => client.getOpportunity(id))
+      states.set(id, {
+        status: opportunity.status,
+        lastStageChangeAt: opportunity.lastStageChangeAt ?? null,
+        lastMessage: null,
+      })
+    } catch (error) {
+      // Una oportunidad borrada responde 404: se queda sin resultado.
+      if (!(error instanceof GhlError)) throw error
+    }
+  })
+
+  const found = open.flatMap((row) => {
+    const state = states.get(leadOfKey(row.key) ?? "")
+    const via = state && outcomeOf(row.createdAt, state)
+    return via ? [{ row, via }] : []
+  })
+  if (found.length === 0) return 0
+  await db!
+    .insert(schema.lezgoIaNotifications)
+    .values(
+      found.map(({ row, via }: { row: (typeof open)[number]; via: OutcomeVia }) => ({
+        id: outcomeId(row.id),
+        ghlLocationId: locationId,
+        runId: row.runId,
+        key: row.key,
+        kind: "outcome",
+        recipient: row.recipient,
+        recipientName: row.recipientName,
+        status: "done",
+        body: via,
+        testContactId: row.testContactId,
+      })),
+    )
+    .onConflictDoNothing()
+  return found.length
+}
+
 /* ----------------------------------------------------------------- lectura */
 
 type PacedReader = ReturnType<typeof createPacedReader>
 
 const DAY_MS = 24 * 3_600_000
+
+/** Un nombre con al menos una letra o un número: en GHL hay contactos que se llaman "...". */
+const readableName = (name: string | null | undefined) =>
+  name && /[\p{L}\p{N}]/u.test(name) ? name.trim() : null
 
 /**
  * Las oportunidades abiertas, de la más nueva a la más vieja (el orden por
@@ -430,7 +656,7 @@ async function withConversations(
     const base: EngineOpportunity = {
       id: opp.id,
       name: opp.name,
-      contactName: opp.contact?.name?.trim() || opp.name,
+      contactName: readableName(opp.contact?.name) ?? readableName(opp.name) ?? "Lead sin nombre",
       contactId: opp.contactId ?? null,
       pipelineId: opp.pipelineId,
       stageId: opp.pipelineStageId,

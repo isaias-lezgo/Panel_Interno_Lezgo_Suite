@@ -1,7 +1,7 @@
 import "server-only"
 
 import { unstable_cache, updateTag } from "next/cache"
-import { and, desc, eq, gte, inArray, isNotNull, isNull, max, ne, sql } from "drizzle-orm"
+import { and, desc, eq, gte, inArray, isNotNull, isNull, max, min, ne, notInArray, sql } from "drizzle-orm"
 
 import * as demo from "@/data/demo"
 import { db, schema } from "@/db"
@@ -51,6 +51,8 @@ import {
 import { advisorUsers, toSubaccount } from "@/lib/lezgo-ia/from-ghl"
 import { sumSpend } from "@/lib/ai/pricing"
 import { actionsFromRows } from "@/lib/lezgo-ia/actions"
+import { OUTCOME_DAYS, OUTCOME_KINDS, outcomeId } from "@/lib/lezgo-ia/outcome"
+import { parseRunStats, type AccountRuns } from "@/lib/lezgo-ia/run-log"
 import { threadsFromNotifications, weeklySentBySubaccount } from "@/lib/lezgo-ia/log"
 import type { IaStatus, SettingValues, Voice } from "@/data/lezgo-ia"
 import {
@@ -1555,9 +1557,8 @@ async function readLocationPipeline(locationId: string, advisorIds: string[]) {
 
 /**
  * Subcuentas de Lezgo IA: las de GHL enlazadas a un cliente, con sus
- * usuarios reales como asesores. La IA aún no corre, así que no hay hilos
- * ni bitácora que leer: llegan vacíos, no inventados. Sin GHL o sin Neon, el
- * demo completo.
+ * usuarios reales como asesores, y lo que el motor y el asistente dejaron en
+ * la bitácora. Sin GHL o sin Neon, el demo completo.
  */
 export async function getLezgoIaData(): Promise<lezgoIaDemo.LezgoIaData> {
   const demoData: lezgoIaDemo.LezgoIaData = {
@@ -1566,6 +1567,8 @@ export async function getLezgoIaData(): Promise<lezgoIaDemo.LezgoIaData> {
     subaccounts: lezgoIaDemo.subaccounts,
     threads: lezgoIaDemo.threads,
     actions: lezgoIaDemoActions,
+    runs: lezgoIaDemo.demoRuns,
+    logUnread: false,
     aiSpend: null,
     failed: 0,
     unread: [],
@@ -1621,12 +1624,13 @@ export async function getLezgoIaData(): Promise<lezgoIaDemo.LezgoIaData> {
     )
     const now = new Date()
     const ids = subaccounts.map((s) => s.id)
-    const [threads, actions, aiSpend] = await Promise.all([
+    const [threads, actions, runs, aiSpend] = await Promise.all([
       getLezgoIaThreads(ids),
       getLezgoIaActions(ids),
+      getLezgoIaRuns(ids, now),
       getLezgoIaSpend(),
     ])
-    const weekly = weeklySentBySubaccount(threads, now)
+    const weekly = weeklySentBySubaccount(threads ?? [], now)
     return {
       source: "ghl",
       now: now.toISOString(),
@@ -1634,8 +1638,10 @@ export async function getLezgoIaData(): Promise<lezgoIaDemo.LezgoIaData> {
         ...applyConfig(s, configs.get(s.id)),
         weeklyMessages: weekly.get(s.id) ?? 0,
       })),
-      threads,
+      threads: threads ?? [],
       actions,
+      runs: runs ?? [],
+      logUnread: threads === null || runs === null,
       aiSpend,
       failed,
       unread,
@@ -1706,13 +1712,16 @@ export async function getLezgoIaConfig(
   return configs.get(locationId) ?? defaultAccountConfig(locationId, timezone)
 }
 
-/** Renglones de la bitácora que se leen para la pestaña Mensajes. */
+/** Renglones de la bitácora que se leen para la pestaña Conversaciones. */
 const MAX_NOTIFICATION_ROWS = 1500
 
 /**
  * Lo que el motor de Lezgo IA mandó (o habría mandado) en estas subcuentas,
  * un hilo por WhatsApp, lo más reciente primero. Si la bitácora no se puede
- * leer, la vista sigue en pie sin mensajes.
+ * leer, `null`: la vista sigue en pie y lo dice, en vez de parecer vacía.
+ *
+ * Las corridas se dejan fuera en la consulta: son 168 al día por subcuenta y
+ * en una semana sacarían del tope a los mensajes.
  */
 export async function getLezgoIaThreads(locationIds: string[]) {
   if (!db || locationIds.length === 0) return []
@@ -1722,7 +1731,9 @@ export async function getLezgoIaThreads(locationIds: string[]) {
         id: schema.lezgoIaNotifications.id,
         ghlLocationId: schema.lezgoIaNotifications.ghlLocationId,
         runId: schema.lezgoIaNotifications.runId,
+        key: schema.lezgoIaNotifications.key,
         kind: schema.lezgoIaNotifications.kind,
+        testContactId: schema.lezgoIaNotifications.testContactId,
         recipient: schema.lezgoIaNotifications.recipient,
         recipientName: schema.lezgoIaNotifications.recipientName,
         status: schema.lezgoIaNotifications.status,
@@ -1731,13 +1742,88 @@ export async function getLezgoIaThreads(locationIds: string[]) {
         createdAt: schema.lezgoIaNotifications.createdAt,
       })
       .from(schema.lezgoIaNotifications)
-      .where(inArray(schema.lezgoIaNotifications.ghlLocationId, locationIds))
+      .where(
+        and(
+          inArray(schema.lezgoIaNotifications.ghlLocationId, locationIds),
+          notInArray(schema.lezgoIaNotifications.kind, ["run", "usage", "webhook", "proposal", "action"]),
+        ),
+      )
       .orderBy(desc(schema.lezgoIaNotifications.createdAt))
       .limit(MAX_NOTIFICATION_ROWS)
     return threadsFromNotifications(rows)
   } catch (error) {
     console.error("No se leyó la bitácora de Lezgo IA", error)
-    return []
+    return null
+  }
+}
+
+/**
+ * Cómo le va al motor en cada subcuenta: cuántas corridas lleva en 24 h, si
+ * falló y qué encontró la última revisión completa. `null` si no se pudo leer.
+ */
+export async function getLezgoIaRuns(
+  locationIds: string[],
+  now: Date,
+): Promise<AccountRuns[] | null> {
+  if (!db || locationIds.length === 0) return []
+  const n = schema.lezgoIaNotifications
+  const since = new Date(now.getTime() - 86_400_000).toISOString()
+  const ofKind = and(inArray(n.ghlLocationId, locationIds), eq(n.kind, "run"))
+  try {
+    const [totals, fulls, failures] = await Promise.all([
+      db
+        .select({
+          id: n.ghlLocationId,
+          ok: sql<number>`count(*) filter (where ${n.status} = 'done' and ${n.createdAt} >= ${since})::int`,
+          failed: sql<number>`count(*) filter (where ${n.status} = 'failed' and ${n.createdAt} >= ${since})::int`,
+          lastOkAt: sql<string | null>`max(${n.createdAt}) filter (where ${n.status} = 'done')`,
+        })
+        .from(n)
+        .where(ofKind)
+        .groupBy(n.ghlLocationId),
+      db
+        .selectDistinctOn([n.ghlLocationId], {
+          id: n.ghlLocationId,
+          at: n.createdAt,
+          body: n.body,
+        })
+        .from(n)
+        .where(and(ofKind, eq(n.key, "run:full")))
+        .orderBy(n.ghlLocationId, desc(n.createdAt)),
+      db
+        .selectDistinctOn([n.ghlLocationId], {
+          id: n.ghlLocationId,
+          at: n.createdAt,
+          key: n.key,
+          error: n.error,
+        })
+        .from(n)
+        .where(and(ofKind, eq(n.status, "failed")))
+        .orderBy(n.ghlLocationId, desc(n.createdAt)),
+    ])
+    const iso = (at: string) => new Date(at).toISOString()
+    return totals.map((t) => {
+      const full = fulls.find((f) => f.id === t.id)
+      const stats = full && parseRunStats(full.body)
+      const failure = failures.find((f) => f.id === t.id)
+      return {
+        subaccountId: t.id,
+        ok24h: t.ok,
+        failed24h: t.failed,
+        lastOkAt: t.lastOkAt && iso(t.lastOkAt),
+        lastFailure: failure
+          ? {
+              at: iso(failure.at),
+              pass: failure.key === "fail:quick" ? "quick" : "full",
+              error: failure.error ?? "Sin detalle.",
+            }
+          : null,
+        full: full && stats ? { at: iso(full.at), stats } : null,
+      }
+    })
+  } catch (error) {
+    console.error("No se leyeron las corridas de Lezgo IA", error)
+    return null
   }
 }
 
@@ -1883,23 +1969,63 @@ export async function getLastNotificationTo(testContactId: string) {
 
 /**
  * Cuáles de estos avisos ya salieron en una corrida anterior del motor de
- * Lezgo IA: `sent`, o `logged` si el canal de esa persona es "Sin mensaje:
- * solo bitácora". Lo fallido o simulado no cuenta: se vuelve a intentar.
+ * Lezgo IA, y cuándo fue la primera vez: `sent`, o `logged` si el canal de
+ * esa persona es "Sin mensaje: solo bitácora". Lo fallido o simulado no
+ * cuenta: se vuelve a intentar.
  */
-export async function getSentNotificationKeys(
+export async function getSentNotifications(
   locationId: string,
   keys: string[],
-): Promise<Set<string>> {
-  if (!db || keys.length === 0) return new Set()
+): Promise<Map<string, string>> {
+  if (!db || keys.length === 0) return new Map()
+  const n = schema.lezgoIaNotifications
   const rows = await db
-    .selectDistinct({ key: schema.lezgoIaNotifications.key })
-    .from(schema.lezgoIaNotifications)
+    .select({ key: n.key, at: min(n.createdAt) })
+    .from(n)
     .where(
       and(
-        eq(schema.lezgoIaNotifications.ghlLocationId, locationId),
-        inArray(schema.lezgoIaNotifications.status, ["sent", "logged"]),
-        inArray(schema.lezgoIaNotifications.key, keys),
+        eq(n.ghlLocationId, locationId),
+        inArray(n.status, ["sent", "logged"]),
+        inArray(n.key, keys),
       ),
     )
-  return new Set(rows.map((r) => r.key))
+    .groupBy(n.key)
+  return new Map(rows.flatMap((r) => (r.at ? [[r.key, r.at] as const] : [])))
+}
+
+/**
+ * Los avisos de leads que se mandaron en los últimos `OUTCOME_DAYS` días y
+ * todavía no tienen resultado: el motor revisa si ya se atendieron.
+ */
+export async function getOpenOutcomes(locationId: string, now: Date) {
+  if (!db) return []
+  const n = schema.lezgoIaNotifications
+  const since = new Date(now.getTime() - OUTCOME_DAYS * 86_400_000).toISOString()
+  const [sent, done] = await Promise.all([
+    db
+      .select({
+        id: n.id,
+        runId: n.runId,
+        key: n.key,
+        recipient: n.recipient,
+        recipientName: n.recipientName,
+        testContactId: n.testContactId,
+        createdAt: n.createdAt,
+      })
+      .from(n)
+      .where(
+        and(
+          eq(n.ghlLocationId, locationId),
+          eq(n.status, "sent"),
+          inArray(n.kind, OUTCOME_KINDS),
+          gte(n.createdAt, since),
+        ),
+      ),
+    db
+      .select({ id: n.id })
+      .from(n)
+      .where(and(eq(n.ghlLocationId, locationId), eq(n.kind, "outcome"), gte(n.createdAt, since))),
+  ])
+  const known = new Set(done.map((r) => r.id))
+  return sent.filter((r) => !known.has(outcomeId(r.id)))
 }

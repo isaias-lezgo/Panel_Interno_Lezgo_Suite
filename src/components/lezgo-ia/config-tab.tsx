@@ -323,7 +323,6 @@ export function ConfigTab({
             advisors={selected.advisors}
             teamSettings={selected.settings}
             selectedId={advisor?.id}
-            now={data.now}
             onSelect={(id) => selectScope(id === scope ? "team" : id)}
             onAlertsChange={setAdvisorAlerts}
             onRoleChange={setAdvisorRole}

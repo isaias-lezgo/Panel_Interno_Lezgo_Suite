@@ -1,20 +1,17 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { useRouter } from "next/navigation"
 
-import { ActionsTab } from "@/components/lezgo-ia/actions-tab"
-import { ConfigTab } from "@/components/lezgo-ia/config-tab"
-import { MessagesTab } from "@/components/lezgo-ia/messages-tab"
-import { OverviewTab } from "@/components/lezgo-ia/overview-tab"
+import { ConversationsTab } from "@/components/lezgo-ia/conversations-tab"
 import type { Delivery } from "@/components/lezgo-ia/lines-card"
-import { RosterTab } from "@/components/lezgo-ia/roster-tab"
-import type { LezgoIaTab } from "@/components/lezgo-ia/tabs"
+import { SettingsTab, type SettingsView } from "@/components/lezgo-ia/settings-tab"
+import { lezgoIaTabs, type LezgoIaTab } from "@/components/lezgo-ia/tabs"
+import { TeamsTab } from "@/components/lezgo-ia/teams-tab"
+import { TodayTab } from "@/components/lezgo-ia/today-tab"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import type { LezgoIaData } from "@/data/lezgo-ia"
-import { moneyExact } from "@/lib/format"
-
-type Tab = LezgoIaTab
+import { attentionOf, type DeliveryMode, type Target } from "@/lib/lezgo-ia/health"
 
 /** Cada cuánto se relee la vista mientras está abierta y a la vista. */
 const REFRESH_MS = 20_000
@@ -43,144 +40,94 @@ function useLiveRefresh(enabled: boolean) {
   }, [enabled, router])
 }
 
+/** Dónde está la vista. Se refleja en la URL para poder enlazarla. */
+type Place = { tab: LezgoIaTab; account?: string; view: SettingsView; person?: string }
+
 /**
- * Las pestañas de Lezgo IA. El tab activo se refleja en `?tab=` para que
- * un enlace a "Mensajes" abra directo ahí, sin pasar por el router: la vista
- * es puro cliente y no necesita re-renderizar el servidor.
+ * Las pestañas de Lezgo IA. El lugar se refleja en la URL sin pasar por el
+ * router: la vista es puro cliente y no necesita re-renderizar el servidor.
  */
 export function LezgoIaView({
-  initialTab,
-  initialAccount,
+  initial,
   data,
   delivery,
+  mode,
 }: {
-  initialTab: Tab
-  initialAccount?: string
+  initial: Place
   data: LezgoIaData
   /** Líneas y contactos de la subcuenta Lezgo IA; `null` con datos de ejemplo. */
   delivery: Delivery | null
+  mode: DeliveryMode
 }) {
-  const [tab, setTab] = useState<Tab>(initialTab)
-  const { subaccounts, threads } = data
+  const [place, setPlace] = useState<Place>(initial)
+  const attention = useMemo(() => attentionOf(data).length, [data])
   // El demo no cambia solo: no hay nada que releer.
   useLiveRefresh(data.source === "ghl")
 
-  const activeAccounts = subaccounts.filter((s) => s.status === "active").length
-  const advisorsWithAlerts = subaccounts
-    .flatMap((s) => s.advisors)
-    .filter((a) => a.alerts).length
-  const weeklyMessages = subaccounts.reduce((sum, s) => sum + s.weeklyMessages, 0)
-  const pending = threads.filter((t) =>
-    t.messages.some((m) => m.actions && !m.actions.some((a) => a.chosen)),
-  ).length
+  const go = (next: Place) => {
+    setPlace(next)
+    const url = new URL(window.location.href)
+    const set = (key: string, value: string | undefined) =>
+      value ? url.searchParams.set(key, value) : url.searchParams.delete(key)
+    set("tab", next.tab)
+    set("cuenta", next.tab === "configuracion" ? next.account : undefined)
+    set("vista", next.tab === "configuracion" && next.view === "personas" ? "personas" : undefined)
+    set("persona", next.tab === "conversaciones" ? next.person : undefined)
+    window.history.replaceState(null, "", url)
+  }
+
+  const goTo = (target: Target) => {
+    go({
+      tab: target.tab,
+      view: "people" in target ? "personas" : "subcuentas",
+      account: "account" in target ? target.account : undefined,
+      person: "person" in target ? target.person : undefined,
+    })
+    window.scrollTo({ top: 0 })
+  }
 
   return (
-    <div className="space-y-4">
-      <section
-        aria-label="Telemetría de Lezgo IA"
-        className={
-          data.aiSpend
-            ? "grid grid-cols-2 divide-border overflow-hidden rounded-lg border border-border bg-card sm:divide-x lg:grid-cols-5"
-            : "grid grid-cols-2 divide-border overflow-hidden rounded-lg border border-border bg-card sm:divide-x lg:grid-cols-4"
-        }
+    <Tabs
+      value={place.tab}
+      onValueChange={(value) => go({ tab: value as LezgoIaTab, view: "subcuentas" })}
+    >
+      <TabsList
+        variant="line"
+        className="w-full justify-start overflow-x-auto border-b border-border pb-1"
       >
-        <Readout label="Subcuentas con IA activa" value={activeAccounts} hint={`de ${subaccounts.length} ${data.source === "ghl" ? "enlazadas a un cliente" : "conectadas"}`} />
-        <Readout label="Asesores con avisos" value={advisorsWithAlerts} hint="reciben mensajes de la IA" />
-        <Readout label="Mensajes esta semana" value={weeklyMessages} hint="entre la IA y los asesores" />
-        <Readout label="Esperan respuesta" value={pending} hint="propuestas sin decidir" tone={pending > 0 ? "warn" : undefined} />
-        {data.aiSpend && (
-          <Readout
-            label="Gasto en Anthropic"
-            // Micro-USD a centavos; lleva "USD" porque el panel suma en MXN y ambos usan "$".
-            value={`${moneyExact(Math.round(data.aiSpend.microUsd / 10_000), "usd")} USD`}
-            hint={spendHint(data.aiSpend)}
-          />
-        )}
-      </section>
-
-      <Tabs
-        value={tab}
-        onValueChange={(value) => {
-          const next = value as Tab
-          setTab(next)
-          const url = new URL(window.location.href)
-          url.searchParams.set("tab", next)
-          window.history.replaceState(null, "", url)
-        }}
-      >
-        <TabsList variant="line" className="w-full justify-start overflow-x-auto border-b border-border pb-1">
-          <TabsTrigger value="resumen" className="flex-none px-2">
-            Resumen
-            {pending > 0 && (
-              <span className="num rounded-full bg-status-warn/15 px-1.5 text-[11px] text-status-warn">
-                {pending}
+        {lezgoIaTabs.map((t) => (
+          <TabsTrigger key={t.value} value={t.value} className="flex-none px-2">
+            {t.label}
+            {t.value === "hoy" && attention > 0 && (
+              <span
+                aria-label={`${attention} por atender`}
+                className="num rounded-full bg-status-warn/15 px-1.5 text-[11px] text-status-warn"
+              >
+                {attention}
               </span>
             )}
           </TabsTrigger>
-          <TabsTrigger value="configuracion" className="flex-none px-2">
-            Configuración
-          </TabsTrigger>
-          <TabsTrigger value="padron" className="flex-none px-2">
-            Padrón
-          </TabsTrigger>
-          <TabsTrigger value="mensajes" className="flex-none px-2">
-            Mensajes
-          </TabsTrigger>
-          <TabsTrigger value="bitacora" className="flex-none px-2">
-            Bitácora
-          </TabsTrigger>
-        </TabsList>
+        ))}
+      </TabsList>
 
-        <TabsContent value="resumen" className="pt-3">
-          <OverviewTab data={data} />
-        </TabsContent>
-        <TabsContent value="configuracion" className="pt-3">
-          <ConfigTab data={data} initialAccount={initialAccount} />
-        </TabsContent>
-        <TabsContent value="padron" className="pt-3">
-          <RosterTab data={data} delivery={delivery} />
-        </TabsContent>
-        <TabsContent value="mensajes" className="pt-3">
-          <MessagesTab data={data} />
-        </TabsContent>
-        <TabsContent value="bitacora" className="pt-3">
-          <ActionsTab data={data} />
-        </TabsContent>
-      </Tabs>
-    </div>
-  )
-}
-
-/** Cuántas respuestas suma la cifra, y cuántas quedaron fuera por no tener precio. */
-function spendHint(spend: NonNullable<LezgoIaData["aiSpend"]>) {
-  const answers = `${spend.calls} ${spend.calls === 1 ? "respuesta" : "respuestas"} de la IA, a precio de lista`
-  return spend.unpriced > 0 ? `${answers}; ${spend.unpriced} sin precio, fuera de la suma` : answers
-}
-
-function Readout({
-  label,
-  value,
-  hint,
-  tone,
-}: {
-  label: string
-  value: number | string
-  hint: string
-  tone?: "warn"
-}) {
-  return (
-    <div className="px-4 py-3">
-      <p className="eyebrow">{label}</p>
-      <p
-        className={
-          tone === "warn"
-            ? "num mt-1.5 text-[22px] leading-none font-semibold text-status-warn"
-            : "num mt-1.5 text-[22px] leading-none font-semibold"
-        }
-      >
-        {value}
-      </p>
-      <p className="mt-1.5 text-xs text-muted-foreground">{hint}</p>
-    </div>
+      <TabsContent value="hoy" className="pt-3">
+        <TodayTab data={data} mode={mode} onGo={goTo} />
+      </TabsContent>
+      <TabsContent value="equipos" className="pt-3">
+        <TeamsTab data={data} mode={mode} onGo={goTo} />
+      </TabsContent>
+      <TabsContent value="conversaciones" className="pt-3">
+        <ConversationsTab data={data} initialPerson={place.person} />
+      </TabsContent>
+      <TabsContent value="configuracion" className="pt-3">
+        <SettingsTab
+          data={data}
+          delivery={delivery}
+          account={place.account}
+          view={place.view}
+          onViewChange={(view) => go({ tab: "configuracion", view })}
+        />
+      </TabsContent>
+    </Tabs>
   )
 }

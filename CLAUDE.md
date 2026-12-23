@@ -20,8 +20,8 @@ Resuelve cinco cosas:
 5. **Copiloto de IA** — un agente que consulta la cartera y **crea, lee,
    actualiza y elimina** registros en GoHighLevel a través de su API.
 
-Hay además una sexta vista, **Lezgo IA**, que es una vista previa de un
-producto que todavía no existe.
+Hay además una sexta vista, **Lezgo IA**: el asistente que cuida los
+leads de los equipos de nuestros clientes. Está en pruebas.
 
 Un cliente tiene una o más **subcuentas (locations)** de GoHighLevel; cada
 subcuenta tiene un solo dueño. Ese es el eje del modelo de datos: la tabla
@@ -84,7 +84,7 @@ src/
     ghl/client.ts       Cliente tipado de la API v2 de GoHighLevel
     ghl/lezgo-suite.ts  Cliente con el token de la subcuenta Lezgo Suite
     stripe/             Cliente, cartera, mapeo de facturas, totales y series
-    lezgo-ia/           Arma la vista previa con lo que GHL sí entrega
+    lezgo-ia/           Motor, asistente, salud del sistema y padrón
     ai/agent.ts         Definición del agente + aprobaciones
     ai/tools.ts         Herramientas de GHL del copiloto
     ai/panel-tools.ts   Lecturas del panel para el copiloto
@@ -508,12 +508,12 @@ leyendo pláticas. El diseño, con umbrales y porqués, está en
   El diagnóstico y las notas de Claude sí se guardan: solo la instrucción de la
   tarea evita que traigan un nombre.
 
-**Lezgo IA.** El producto aún no existe; la vista es una vista previa sobre
-datos reales. Con GHL y Neon, `getLezgoIaData()` toma las subcuentas de
-`client_ghl_locations` y sus usuarios de GHL como asesores. Todo lo que
-produciría la IA —métricas por asesor, hilos, bitácora— llega vacío (`null`
-o `[]`) y cada subcuenta queda "Sin configurar"; **no se rellena con
-números de ejemplo**. Con la app OAuth sí llegan los pipelines (cada etapa
+**Lezgo IA.** Está en pruebas: el motor corre solo, pero todos los
+mensajes llegan a un contacto de pruebas. La vista es la del equipo que lo
+implementa: ver si funciona y qué arreglar. Con GHL y Neon, `getLezgoIaData()` toma las subcuentas de
+`client_ghl_locations` y sus usuarios de GHL como asesores. Lo que no
+se ha medido llega vacío (`null` o `[]`) y **no se rellena con números de
+ejemplo**. Con la app OAuth sí llegan los pipelines (cada etapa
 en "No vigilar" hasta que el equipo la configure) y los leads abiertos de
 cada asesor. La configuración (estado de la IA, ajustes del equipo y de
 cada asesor, reglas por etapa, fuera de oficina) se guarda en
@@ -522,6 +522,25 @@ motor de la IA la lee con `getLezgoIaConfig()` y decide con
 `shouldNotify()` de `src/lib/lezgo-ia/config.ts`: código determinista, sin
 gastar tokens en releer reglas. Sin GHL o Neon, la vista usa `src/data/lezgo-ia.ts`.
 
+La vista tiene cuatro pestañas y sigue cada aviso hasta el final: **detectó →
+avisó → contestaron → el lead se atendió**. *Hoy* dice si funciona, qué arreglar
+y qué hizo; *Equipos*, qué hace cada persona con sus avisos y qué le falta a cada
+subcuenta por activar; *Conversaciones*, un chat por persona con las acciones en
+medio; *Configuración*, las subcuentas y "Personas y líneas" (el padrón). Todo lo
+que juzga vive en `src/lib/lezgo-ia/health.ts`, puro y con pruebas:
+- Lo detectado **no se suma** entre corridas (el motor vuelve a detectar lo
+  mismo): "ahora" es la última completa de cada subcuenta activa.
+- El renglón `run` guarda en su `body` (`RunStats`, `run-log.ts`) en qué acabó
+  cada aviso (`fates`), a quién se le pierden por tenerlos apagados (`muted`) y
+  cuántos leads se atendieron. Los de antes del 23 de diciembre de 2026 no lo
+  traen: la vista dice que no se sabe, no pone cero. Una corrida que truena deja
+  un renglón `run` con `status` `failed` y el error.
+- "Atendido" (`outcome.ts`, renglones `outcome` con id `out_<aviso>`) es que
+  después del aviso alguien le escribió al lead, lo movió de etapa o lo cerró, en
+  14 días. **No prueba que el aviso lo causó.**
+- A nadie se le dice "No atiende" con menos de 3 leads, antes de un día ni por un
+  aviso de prueba, que nunca le llegó.
+
 **Rol y padrón de Lezgo IA.** Gerente o asesor es un rol **por persona y
 por subcuenta**, y no es el de GHL: un admin puede ser el dueño que no
 quiere mensajes. Se elige en la tabla de asesores de la configuración y se
@@ -529,7 +548,7 @@ guarda en `lezgo_ia_advisors.role` (`manager`, `advisor` o `null`); en
 `null` decide GHL —admin → gerente—, que es como se comportaba antes.
 Todo el código pregunta con `iaRoleOf()` de `src/data/lezgo-ia.ts`, nunca
 con `role === "admin"`: de ahí salen el destinatario "manager" del motor y
-el alcance del asistente. La pestaña **Padrón** (`src/lib/lezgo-ia/roster.ts`)
+el alcance del asistente. La vista **Personas y líneas** (`src/lib/lezgo-ia/roster.ts`)
 junta a los usuarios de todas las subcuentas en una fila por persona —el id
 de usuario de GHL es el mismo en cada subcuenta donde está— con su rol en
 cada una y su WhatsApp (`whatsappNumber`: diez dígitos son México, se quita
@@ -543,7 +562,7 @@ entre dos usuarios).
 padrón. `syncRoster()` (`src/lib/lezgo-ia/sync-roster.ts`) los crea y los pone
 al día con la app OAuth: "Empresa" son sus subcuentas y el campo "Rol Lezgo
 IA" su papel (Gerente, Asesor o los dos). Corre con "Actualizar contactos" en
-Padrón; al guardar una configuración, solo para la gente de esa subcuenta;
+Personas y líneas; al guardar una configuración, solo para la gente de esa subcuenta;
 cuando GHL avisa de un usuario creado, editado o borrado (`UserCreate`,
 `UserUpdate`, `UserDelete` de la app OAuth, por `/api/lezgo-ia/entrada`), solo
 para esa persona; y a las 4:00 am con la programación `lezgo-ia-padron`
@@ -553,8 +572,8 @@ usuarios se guardan una hora en caché: quien necesite verlos frescos expira
 **El panel manda**: lo editado a mano en esos datos del contacto se pisa. No
 borra contactos. A quien ya no existe como usuario en GHL (404, por el aviso
 `UserDelete` o en el repaso) le pone la etiqueta `baja`, le vacía Empresa y rol
-y le quita el enlace, con lo que libera su línea; la conversación se queda. Si
-vuelve con el mismo correo recupera su contacto, sin línea. Más de 10 bajas en
+(Empresa con `null`: `""` GHL lo acepta y no lo aplica) y le quita el enlace,
+con lo que libera su línea; la conversación se queda. Si vuelve con el mismo correo recupera su contacto, sin línea. Más de 10 bajas en
 un repaso no se aplican (`held`): se toman por una falla de GHL. Quien existe
 pero ya no está en ninguna subcuenta seguida se queda como estaba. GHL avisa
 dos veces de una misma alta; el rechazo por duplicado se toma como hecho. Un
@@ -574,9 +593,11 @@ Suite al contacto de pruebas. **Sin probar con un envío real**: falta confirmar
 que el proveedor de Message Hub sea el mismo ahí
 (`LEZGO_IA_WHATSAPP_PROVIDER_ID`).
 
-**Motor de Lezgo IA** (`src/lib/lezgo-ia/engine.ts` + `run.ts`). Por ahora
-lo dispara a mano "Correr motor ahora" en la configuración de una subcuenta;
-el botón no decide nada, solo corre el motor. Lee las oportunidades abiertas
+**Motor de Lezgo IA** (`src/lib/lezgo-ia/engine.ts` + `run.ts`). Corre solo
+por el cron (abajo) o a mano en la configuración de una subcuenta: **"Ensayar
+sin mandar"** (`rehearse` en `runLezgoIa`) enseña los mensajes tal cual sin mandar
+ni anotar nada, aunque la IA esté pausada, y "Correr y mandar ahora" es la corrida
+de verdad. Para probar, siempre el ensayo. Lee las oportunidades abiertas
 del periodo vigilado, la conversación de cada contacto y las citas por venir
 con la app OAuth, detecta avisos (lead nuevo sin primer contacto, lead
 caliente, visita por venir, lead que dejó de contestar, propuesta de
@@ -587,6 +608,13 @@ tenga ese rol ante Lezgo IA en la subcuenta (`iaRoleOf`, abajo). Cada aviso que 
 renglón `sent` no se repite (el interruptor "Repetir avisos ya enviados" lo
 salta para probar). Lo diferido por horario no se anota: se vuelve a
 detectar en la siguiente corrida. Tope de 10 mensajes por corrida.
+
+**Seguimiento del equipo** (`teamFollowUp` en `engine.ts`): una vez al día, a la
+hora del resumen, le dice al gerente qué asesor no está dando seguimiento y qué
+pedirle. Cuenta los leads que el motor sigue detectando un día después de haberle
+avisado al asesor, o los de quien tiene los avisos apagados; con menos de 3 no
+dice nada. Cada mensaje trae el siguiente paso y qué se le puede pedir a la IA, y
+eso último solo si alguien contestaría (`offer`: por líneas todavía no).
 
 Lo que el motor lee de cada ajuste (`src/lib/lezgo-ia/`):
 - **Antigüedad que vigila** (`watchWindow`, `window.ts`): solo las
@@ -643,7 +671,8 @@ subcuenta y su rol salen de la bitácora); al 442 931 5445 también le
 escriben clientes. Sus herramientas (`assistant-tools.ts`) son de solo
 lectura y nacen atadas a una subcuenta y a un alcance —gerente y admin ven
 todo, un usuario según "Qué puede consultar cada rol"—: el modelo no los
-elige. Respeta "Responder preguntas del asesor". Cada intercambio queda en
+elige. Quien ve todo puede pedir los leads de un asesor por su nombre (`asesor`
+en `listLeads`); con dos parecidos, pregunta. Respeta "Responder preguntas del asesor". Cada intercambio queda en
 `lezgo_ia_notifications` como dos renglones, `question` y `reply`; el de la
 pregunta usa el id del mensaje como llave primaria, así un webhook repetido
 no contesta dos veces. Con `?simular=1` la ruta devuelve la respuesta sin
@@ -660,7 +689,7 @@ hace cumplir el código, no el modelo: `proposeAction` anota la propuesta y
 `executeAction` solo corre si esa propuesta es de un turno **anterior**, o
 sea que entre proponer y hacer hubo un mensaje del asesor. Propuestas
 (`proposal`) y acciones hechas (`action`) viven en `lezgo_ia_notifications`
-con el detalle en JSON; las acciones son la pestaña Bitácora. Los endpoints
+con el detalle en JSON; las acciones salen en Conversaciones. Los endpoints
 (`PUT /opportunities/:id/status`, `POST /contacts/:id/tasks`) se verificaron
 contra la API el 16 de noviembre de 2026 en la subcuenta propia, sobre una
 oportunidad de prueba que ya se borró: el estado responde `{ success: true }`
@@ -669,19 +698,20 @@ por WhatsApp: asesor pide, asistente propone, asesor confirma.
 
 **Gasto en Anthropic.** Cada respuesta del asistente deja un renglón
 `usage` en `lezgo_ia_notifications` con sus tokens y su costo estimado, y la
-franja de cifras de Lezgo IA suma todos en "Gasto en Anthropic", siempre en
+pestaña Hoy suma todos en "Gasto del asistente", siempre en
 USD. Los precios son de lista y están en `src/lib/ai/pricing.ts`: un modelo
 que no esté en esa tabla **no se estima** y se declara "sin precio". Es una
 estimación —la cifra oficial es la consola de Anthropic— y cuenta desde el
 10 de noviembre de 2026: las respuestas anteriores no guardaron sus tokens.
 El Copiloto del panel no entra en esa cifra.
 
-**Dónde va Lezgo IA** (16 de noviembre de 2026). Probado de punta a punta
+**Dónde va Lezgo IA** (23 de diciembre de 2026). Probado de punta a punta
 con el número de pruebas: el motor avisa, el webhook de la app OAuth recibe
 la respuesta y el asistente contesta consultando el CRM. Publicado con las
 acciones prendidas solo en la subcuenta propia
 (`LEZGO_IA_WRITE_ACTIONS=interna`). Falta, y depende de decisiones del equipo:
-- **Conectar el número en la subcuenta "Lezgo IA"** y mandar una prueba, antes
+- **Conectar el número en la subcuenta "Lezgo IA"**, anotar su teléfono en la
+  línea 1 (cupo de 5, para arrancar con 5 asesores) y mandar una prueba, antes
   de escribirle a un asesor real. Hoy sale del 442 931 5445, el del equipo: el admin de una
   subcuenta suele ser también el contacto del cliente en Lezgo Suite, y el
   asistente contestaría cualquier cosa que ese cliente escriba ahí.
@@ -694,7 +724,8 @@ acciones prendidas solo en la subcuenta propia
   candado por subcuenta (dos corridas encimadas repiten avisos), una cola
   única de salida de WhatsApp y un tope global de llamadas a GHL.
 - Confirmar que la firma de GHL sola abre el webhook, para quitar el
-  secreto de la URL. Los logs de Vercel duran poco, así que
+  secreto de la URL. Se vio el 25 de noviembre de 2026, pero GHL cambió la
+  llave el 21 de diciembre y con la nueva no se ha comprobado. Los logs de Vercel duran poco, así que
   cada pregunta contestada deja un renglón `webhook` en
   `lezgo_ia_notifications` (`status` `signed` o `unsigned`): basta un mensaje
   desde el número de pruebas y leer ese renglón.
@@ -734,7 +765,10 @@ tocar el de un cliente.
 `ANTHROPIC_API_KEY` habla directo con Anthropic; sin ella usa el AI Gateway con
 el identificador `proveedor/modelo`. Los créditos **gratis** del Gateway no
 sirven — devuelven "Free tier users do not have access to this model" incluso
-con tarjeta registrada; hay que comprar créditos.
+con tarjeta registrada; hay que comprar créditos. El Copiloto y el asistente
+de Lezgo IA usan por defecto Claude Sonnet 5.6, que siempre razona. El Copiloto
+no manda el razonamiento al navegador (`sendReasoning: false`): ese modelo
+rechaza bloques viejos si cambió algo antes de ellos en la conversación.
 
 **Copiloto.** Lee todo el panel con las herramientas de `src/lib/ai/panel-tools.ts`
 —clientes con su cuenta, enlaces a Stripe y a subcuentas, ficha completa
@@ -782,7 +816,7 @@ pnpm build        # build de producción
 pnpm start        # sirve el build
 pnpm typecheck    # tsc --noEmit
 pnpm lint         # eslint
-pnpm test         # vitest, 49 archivos: Stripe y cobranza, clientes, filtros, uso de cuentas, mantenimiento, entregas, pendientes, Lezgo IA, ritmo de GHL, hora, reintento y sesión
+pnpm test         # vitest, 51 archivos: Stripe y cobranza, clientes, filtros, uso de cuentas, mantenimiento, entregas, pendientes, Lezgo IA, ritmo de GHL, hora, reintento y sesión
 pnpm db:push      # aplica el esquema a Neon — interactivo, necesita TTY
 pnpm db:generate  # escribe el SQL de la migración en drizzle/
 pnpm db:seed      # carga src/data/demo.ts en Neon — VACÍA las tablas primero
