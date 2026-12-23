@@ -562,6 +562,8 @@ que juzga vive en `src/lib/lezgo-ia/health.ts`, puro y con pruebas:
   cuántos leads se atendieron. Los de antes del 23 de diciembre de 2026 no lo
   traen: la vista dice que no se sabe, no pone cero. Una corrida que truena deja
   un renglón `run` con `status` `failed` y el error.
+- Un aviso mandado antes del 9 de diciembre de 2026 nunca se midió: sale como
+  "Enviado", no como "Sin atender" (`measuredSince`, `isUnattended`).
 - "Atendido" (`outcome.ts`, renglones `outcome` con id `out_<aviso>`) es que
   después del aviso alguien le escribió al lead, lo movió de etapa o lo cerró, en
   14 días. **No prueba que el aviso lo causó.**
@@ -864,6 +866,7 @@ devuelven un error explicado en la interfaz.
 | `GHL_LEZGO_SUITE_TOKEN` | Token privado de la subcuenta Lezgo Suite: de ahí salen los clientes |
 | `GHL_LEZGO_SUITE_LOCATION_ID` | Subcuenta Lezgo Suite (`uRFrk77agXq9is0a0gkp`) |
 | `GHL_OAUTH_CLIENT_ID` / `GHL_OAUTH_CLIENT_SECRET` | App OAuth: tokens por subcuenta (pipelines, oportunidades) |
+| `GHL_COMPANY_ID` | Agencia de GHL. Vacía = la del código |
 | `ANTHROPIC_API_KEY` | Modelo del copiloto, directo a la API de Anthropic |
 | `AI_GATEWAY_API_KEY` | Alternativa: modelo vía Vercel AI Gateway (requiere créditos comprados) |
 | `COPILOT_MODEL` | Sobrescribe el modelo por defecto |
