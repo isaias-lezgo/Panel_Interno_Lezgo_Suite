@@ -2,16 +2,24 @@ import { LezgoIaView } from "@/components/lezgo-ia/lezgo-ia-view"
 import { parseLezgoIaTab } from "@/components/lezgo-ia/tabs"
 import { PageHeader } from "@/components/panel/page-header"
 import { StatusChip } from "@/components/signal/status-chip"
-import { getLezgoIaData } from "@/lib/repository"
+import { deliversByLine } from "@/lib/ghl/lezgo-ia"
+import { getLezgoIaData, getLezgoIaDelivery } from "@/lib/repository"
 
 export const metadata = { title: "Lezgo IA" }
+
+/** Pasar el padrón completo a GHL son cientos de llamadas, con ritmo. */
+export const maxDuration = 300
 
 export default async function LezgoIaPage({
   searchParams,
 }: {
   searchParams: Promise<{ tab?: string; cuenta?: string }>
 }) {
-  const [{ tab, cuenta }, data] = await Promise.all([searchParams, getLezgoIaData()])
+  const [{ tab, cuenta }, data, delivery] = await Promise.all([
+    searchParams,
+    getLezgoIaData(),
+    getLezgoIaDelivery(),
+  ])
 
   return (
     <div className="blueprint">
@@ -48,6 +56,9 @@ export default async function LezgoIaPage({
           initialTab={parseLezgoIaTab(tab)}
           initialAccount={cuenta}
           data={data}
+          delivery={
+            data.source === "ghl" && delivery ? { ...delivery, live: deliversByLine() } : null
+          }
         />
       </div>
     </div>

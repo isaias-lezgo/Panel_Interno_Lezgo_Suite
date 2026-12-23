@@ -349,3 +349,26 @@ export const lezgoIaNotifications = pgTable(
   },
   (t) => [index("lezgo_ia_notifications_key_idx").on(t.ghlLocationId, t.key)],
 )
+
+/**
+ * Las líneas de WhatsApp de Lezgo IA (`src/lib/lezgo-ia/lines.ts`). `instance`
+ * es el N de `{WA#N}`: el orden del número en Message Hub.
+ */
+export const lezgoIaLines = pgTable("lezgo_ia_lines", {
+  instance: integer("instance").primaryKey(),
+  phone: text("phone"),
+  capacity: integer("capacity").notNull(),
+  active: boolean("active").notNull().default(true),
+  updatedAt: timestamp("updated_at", { withTimezone: true, mode: "string" }).notNull(),
+})
+
+/**
+ * Cada persona del padrón con su contacto en la subcuenta Lezgo IA y su línea
+ * fija. `line` en `null` = nadie se la ha dado y no se le escribe.
+ */
+export const lezgoIaPeople = pgTable("lezgo_ia_people", {
+  ghlUserId: text("ghl_user_id").primaryKey(),
+  contactId: text("contact_id").notNull().unique(),
+  line: integer("line").references(() => lezgoIaLines.instance),
+  updatedAt: timestamp("updated_at", { withTimezone: true, mode: "string" }).notNull(),
+})

@@ -1,5 +1,6 @@
 import "server-only"
 
+import { iaRoleOf } from "@/data/lezgo-ia"
 import { db, schema } from "@/db"
 import {
   GhlError,
@@ -8,10 +9,16 @@ import {
   type GhlOpportunity,
 } from "@/lib/ghl/client"
 import { ghlFor } from "@/lib/ghl/for-location"
+import { deliversByLine, sendFromLine, sendLezgoIaEmail } from "@/lib/ghl/lezgo-ia"
 import { createPacedReader } from "@/lib/ghl/pace"
 import { lezgoSuiteEnabled, sendEmail, sendWhatsApp } from "@/lib/ghl/lezgo-suite"
 import { mapLimit } from "@/lib/map-limit"
-import { getLezgoIaConfig, getLezgoIaData, getSentNotificationKeys } from "@/lib/repository"
+import {
+  getLezgoIaConfig,
+  getLezgoIaData,
+  getLezgoIaDelivery,
+  getSentNotificationKeys,
+} from "@/lib/repository"
 
 import { channelFor, enabledForAnyone, type NotifyDecision } from "./config"
 import type { Pass } from "./schedule"
@@ -24,9 +31,11 @@ import {
   planDeliveries,
   splitMessage,
   type AlertKind,
+  type Delivery,
   type EngineAppointment,
   type EngineOpportunity,
 } from "./engine"
+import { routeFor, routeReasonLabel } from "./lines"
 import { ghlDate, watchDays, windowStart } from "./window"
 
 /**
@@ -36,11 +45,13 @@ import { ghlDate, watchDays, windowStart } from "./window"
  * destinatario desde la subcuenta Lezgo Suite, por el canal de cada quien:
  * WhatsApp, correo o solo bitácora.
  *
- * **Todavía no le escribe a nadie real.** Con `LEZGO_IA_TEST_CONTACT_ID`,
+ * **Todavía no le escribe a nadie real**, salvo con `LEZGO_IA_DELIVERY=lineas`:
+ * ahí cada aviso sale desde la subcuenta Lezgo IA, por la línea fija de su
+ * destinatario (`lines.ts`), y quien no tiene línea no recibe nada. Sin eso,
+ * con `LEZGO_IA_TEST_CONTACT_ID`,
  * cada mensaje llega a ese contacto con el destinatario de verdad en el
  * encabezado; sin ella, la corrida es simulada: decide y anota en la
- * bitácora, pero no manda nada. Mandar al teléfono de cada asesor es el
- * siguiente paso y necesita su contacto en Lezgo Suite.
+ * bitácora, pero no manda nada.
  *
  * Lee de GHL y escribe solo dos cosas: los mensajes (WhatsApp o correo) y
  * su renglón en `lezgo_ia_notifications`.
@@ -66,7 +77,8 @@ export type RunSummary = {
   location: string
   /** Rápida: solo leads del último día. Completa: todo lo que el motor lee. */
   pass: Pass
-  mode: "prueba" | "simulado"
+  /** `real`: a cada destinatario por su línea. */
+  mode: "real" | "prueba" | "simulado"
   /** La IA de la subcuenta no está activa: no se revisó nada. */
   inactive: boolean
   opportunities: number
@@ -89,6 +101,8 @@ export type RunSummary = {
   }[]
   /** Destinatarios que quedan para la siguiente corrida por el tope de mensajes. */
   postponed: number
+  /** A quién no se le pudo escribir por su línea. No se anota: sale cuando la tenga. */
+  unrouted: { recipient: string; reason: string }[]
   deferred: number
   /** Oportunidades que quedan para la siguiente corrida por el tope de 50. */
   held: number
@@ -116,14 +130,15 @@ export async function runLezgoIa(
     return { ok: false, error: "Esa subcuenta no se pudo leer de GHL." }
   }
 
-  const testContactId = process.env.LEZGO_IA_TEST_CONTACT_ID || null
+  const byLine = deliversByLine()
+  const testContactId = byLine ? null : process.env.LEZGO_IA_TEST_CONTACT_ID || null
   const config = await getLezgoIaConfig(locationId, account.timezone)
   const days = pass === "quick" ? 1 : watchDays(config.settings)
   const summary: RunSummary = {
     ok: true,
     location: account.name,
     pass,
-    mode: testContactId ? "prueba" : "simulado",
+    mode: byLine ? "real" : testContactId ? "prueba" : "simulado",
     inactive: config.status !== "active",
     opportunities: 0,
     truncated: false,
@@ -133,6 +148,7 @@ export async function runLezgoIa(
     alerts: 0,
     messages: [],
     postponed: 0,
+    unrouted: [],
     deferred: 0,
     held: 0,
     alreadySent: 0,
@@ -213,24 +229,62 @@ export async function runLezgoIa(
   }
 
   const runId = `run_${crypto.randomUUID()}`
-  const deliveries = plan.deliveries.slice(0, MAX_MESSAGES)
-  summary.postponed = plan.deliveries.length - deliveries.length
-
-  for (const delivery of deliveries) {
-    const body = composeMessage({ delivery, voice: config.voice, test: Boolean(testContactId) })
+  // Un renglón por mensaje que sale. Por líneas, "Gerente" son varias personas,
+  // cada una con la suya; en pruebas todo es un solo contacto.
+  const outbox: {
+    delivery: Delivery
+    name: string
+    channel: ReturnType<typeof channelFor>
+    contactId: string | null
+    instance: number | null
+  }[] = []
+  const lineup = byLine ? await getLezgoIaDelivery() : null
+  for (const delivery of plan.deliveries) {
+    const { recipient } = delivery
     // "Canal de aviso" de quien lo recibe. Sin mensaje: se anota y cuenta
     // como entregado, para no volver a anotarlo en cada corrida.
-    const channel = channelFor(config, delivery.recipient.id)
+    const channel = channelFor(config, recipient.id)
+    if (!lineup || channel === "log") {
+      outbox.push({ delivery, name: recipient.name, channel, contactId: testContactId, instance: null })
+      continue
+    }
+    const people =
+      recipient.id === "manager"
+        ? account.advisors.filter((a) => iaRoleOf(a) === "manager")
+        : [{ id: recipient.id, name: recipient.name }]
+    for (const person of people) {
+      const route = routeFor(
+        lineup.links.find((l) => l.ghlUserId === person.id),
+        lineup.lines,
+      )
+      if (route.ok) {
+        outbox.push({
+          delivery,
+          name: person.name,
+          channel,
+          contactId: route.contactId,
+          instance: route.instance,
+        })
+      } else {
+        summary.unrouted.push({ recipient: person.name, reason: routeReasonLabel[route.reason] })
+      }
+    }
+  }
+  const outgoing = outbox.slice(0, MAX_MESSAGES)
+  summary.postponed = outbox.length - outgoing.length
+
+  for (const { delivery, name, channel, contactId, instance } of outgoing) {
+    const body = composeMessage({ delivery, voice: config.voice, test: Boolean(testContactId) })
     let status: RunSummary["messages"][number]["status"] =
       channel === "log" ? "logged" : "simulated"
     let ghlMessageId: string | null = null
     let error: string | null = null
-    if (testContactId && channel !== "log") {
+    if (contactId && channel !== "log") {
       try {
         if (channel === "email") {
           const n = delivery.alerts.length
-          const { messageId } = await sendEmail(
-            testContactId,
+          const { messageId } = await (instance === null ? sendEmail : sendLezgoIaEmail)(
+            contactId,
             `Lezgo IA · ${account.name}: ${n} ${n === 1 ? "aviso" : "avisos"}`,
             emailHtml(body),
           )
@@ -240,7 +294,9 @@ export async function runLezgoIa(
           // caracteres. Si una parte falla, el aviso queda `failed` y se
           // reintenta entero en la siguiente corrida.
           for (const part of splitMessage(body)) {
-            const { messageId } = await sendWhatsApp(testContactId, part)
+            const { messageId } = await (instance === null
+              ? sendWhatsApp(contactId, part)
+              : sendFromLine(instance, contactId, part))
             ghlMessageId ??= messageId
           }
         }
@@ -254,7 +310,7 @@ export async function runLezgoIa(
 
     const { recipient } = delivery
     summary.messages.push({
-      recipient: recipient.role === "gerente" ? "Gerente" : recipient.name,
+      recipient: name,
       alerts: delivery.alerts.length,
       channel,
       status,
@@ -268,7 +324,7 @@ export async function runLezgoIa(
         key: alert.key,
         kind: alert.kind,
         recipient: recipient.id,
-        recipientName: recipient.name,
+        recipientName: name,
         status,
         body,
         testContactId,

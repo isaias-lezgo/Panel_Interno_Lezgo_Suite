@@ -50,7 +50,9 @@ export function EngineCard({
       toast.success(
         r.inactive
           ? "La IA de esta subcuenta no está activa"
-          : r.mode === "prueba"
+          : r.mode === "real"
+            ? `${sent} ${sent === 1 ? "mensaje mandado" : "mensajes mandados"} por línea`
+            : r.mode === "prueba"
             ? `${sent} ${sent === 1 ? "mensaje mandado" : "mensajes mandados"} al contacto de pruebas`
             : "Corrida simulada: no se mandó nada",
       )
@@ -106,8 +108,8 @@ function RunResultView({ result }: { result: RunSummary }) {
   return (
     <div className="space-y-2 border-t border-border pt-3">
       <div className="flex flex-wrap items-center gap-2">
-        <StatusChip tone={result.mode === "prueba" ? "build" : "idle"}>
-          {result.mode === "prueba" ? "Modo prueba" : "Simulado"}
+        <StatusChip tone={result.mode === "real" ? "live" : result.mode === "prueba" ? "build" : "idle"}>
+          {result.mode === "real" ? "Envío real" : result.mode === "prueba" ? "Modo prueba" : "Simulado"}
         </StatusChip>
         <span className="num text-xs text-muted-foreground">
           {result.opportunities} oportunidades abiertas
@@ -121,6 +123,13 @@ function RunResultView({ result }: { result: RunSummary }) {
           {result.alerts} avisos detectados
         </span>
       </div>
+
+      {result.unrouted.length > 0 && (
+        <p className="text-xs text-status-warn">
+          No se les escribió:{" "}
+          {result.unrouted.map((u) => `${u.recipient} (${u.reason})`).join(", ")}.
+        </p>
+      )}
 
       {result.messages.length > 0 ? (
         <ul className="space-y-1">

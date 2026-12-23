@@ -5,6 +5,7 @@ import { and, desc, eq, gte, inArray, max, ne } from "drizzle-orm"
 
 import * as demo from "@/data/demo"
 import { db, schema } from "@/db"
+import type { Line, PersonLink } from "@/lib/lezgo-ia/lines"
 import * as lezgoIaDemo from "@/data/lezgo-ia"
 import { actions as lezgoIaDemoActions } from "@/data/lezgo-ia-ops"
 import {
@@ -1280,6 +1281,7 @@ export async function getLezgoIaData(): Promise<lezgoIaDemo.LezgoIaData> {
     actions: lezgoIaDemoActions,
     aiSpend: null,
     failed: 0,
+    unread: [],
     inactive: [],
   }
   if (!ghl.isConfigured || !db) return demoData
@@ -1314,11 +1316,12 @@ export async function getLezgoIaData(): Promise<lezgoIaDemo.LezgoIaData> {
           })
         } catch (error) {
           console.error(`GHL no devolvió ${link.ghlLocationId}`, error)
-          return null
+          return { kind: "unread" as const, name: location.name.trim() }
         }
       }),
     )
-    const failed = reads.filter((r) => r === null).length
+    const failed = reads.filter((r) => r === null || r.kind === "unread").length
+    const unread = reads.flatMap((r) => (r?.kind === "unread" ? [r.name] : []))
     const inactive = reads
       .flatMap((r) => (r?.kind === "inactive" ? [r.name] : []))
       .sort((a, b) => a.localeCompare(b, "es"))
@@ -1348,6 +1351,7 @@ export async function getLezgoIaData(): Promise<lezgoIaDemo.LezgoIaData> {
       actions,
       aiSpend,
       failed,
+      unread,
       inactive,
     }
   } catch (error) {
@@ -1489,6 +1493,27 @@ export async function getLezgoIaLastRuns(pass: "quick" | "full") {
     )
     .groupBy(schema.lezgoIaNotifications.ghlLocationId)
   return new Map(rows.flatMap((r) => (r.at ? [[r.ghlLocationId, r.at] as const] : [])))
+}
+
+/** Las líneas de WhatsApp de Lezgo IA y quién sale por cada una. `null` sin base de datos. */
+export async function getLezgoIaDelivery(): Promise<{ lines: Line[]; links: PersonLink[] } | null> {
+  if (!db) return null
+  const { lezgoIaLines: lines, lezgoIaPeople: people } = schema
+  const [lineRows, links] = await Promise.all([
+    db
+      .select({
+        instance: lines.instance,
+        phone: lines.phone,
+        capacity: lines.capacity,
+        active: lines.active,
+      })
+      .from(lines)
+      .orderBy(lines.instance),
+    db
+      .select({ ghlUserId: people.ghlUserId, contactId: people.contactId, line: people.line })
+      .from(people),
+  ])
+  return { lines: lineRows, links }
 }
 
 /**
