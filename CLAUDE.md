@@ -500,7 +500,8 @@ leyendo pláticas. El diseño, con umbrales y porqués, está en
 - **En arranque y zombis** solo muestran lo que nos toca a nosotros.
 - **Revisión de Claude** (`review-store.ts`): una tarea en la nube a las 6:00 am
   usa `maintenance_queue`, `maintenance_account` y `save_maintenance_review` del
-  MCP; su instrucción está en `docs/mantenimiento-tarea.md`. La muestra va de GHL
+  MCP; su instrucción está en `docs/mantenimiento-tarea.md` y vive copiada en la
+  tarea: si cambias una, cambia la otra. La muestra va de GHL
   a Claude sin guardarse y sin teléfonos, correos, enlaces ni nombres conocidos
   (`redact` en `sample.ts`; uno escrito a media frase puede escaparse). Claude cita
   conversaciones y el panel les pone el nombre. Lo que nota y ninguna señal cubre,
@@ -515,6 +516,9 @@ leyendo pláticas. El diseño, con umbrales y porqués, está en
   de ahí se sabe que un WhatsApp está desconectado o sin saldo. `/workflows/`
   responde 401 con la app. Con muchas lecturas seguidas GHL contesta 429 desde su
   buscador: esa subcuenta no guarda foto y la siguiente llamada la reintenta.
+  Hasta 100 contactos se leen en una llamada con `POST /contacts/search` y el
+  filtro `{ field: "id", operator: "eq", value: [ids] }`; los borrados no vienen, y
+  una lista vacía devuelve a todos.
 - Las tres tablas se crearon con `drizzle/mantenimiento.sql`, idénticas al esquema.
   El diagnóstico y las notas de Claude sí se guardan: solo la instrucción de la
   tarea evita que traigan un nombre.
@@ -793,7 +797,7 @@ pnpm build        # build de producción
 pnpm start        # sirve el build
 pnpm typecheck    # tsc --noEmit
 pnpm lint         # eslint
-pnpm test         # vitest, 49 archivos: Stripe y cobranza, clientes, filtros, uso de cuentas, mantenimiento, entregas, pendientes, Lezgo IA, ritmo de GHL, hora, reintento y sesión
+pnpm test         # vitest, 50 archivos: Stripe y cobranza, clientes, filtros, uso de cuentas, mantenimiento, entregas, pendientes, Lezgo IA, ritmo de GHL, hora, reintento y sesión
 pnpm db:push      # aplica el esquema a Neon — interactivo, necesita TTY
 pnpm db:generate  # escribe el SQL de la migración en drizzle/
 pnpm db:seed      # carga src/data/demo.ts en Neon — VACÍA las tablas primero

@@ -4,6 +4,11 @@ Tarea en la nube de Claude, todos los días a las **6:00 am (GMT-6)**, con el
 conector **Panel-interno-lezgo-suite MCP** y ningún otro. Usa los límites del
 plan, no créditos de API. La lectura del panel termina antes, a las 5:20 am.
 
+Creada el 23 de diciembre de 2026: "Revisión de Mantenimiento",
+https://claude.ai/code/routines/trig_01PLyr9yJzauQP4WkUVpivCE. Solo tiene permiso
+para las tres herramientas de Mantenimiento. Este archivo no la actualiza: si lo
+cambias, actualiza también la tarea.
+
 Lo que sigue es la instrucción completa, para pegarla tal cual.
 
 ---
