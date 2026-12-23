@@ -126,7 +126,7 @@ primera lectura completa. "Grave" se ordena antes que "alerta".
 | E4 | Contactos sin oportunidad | ≥ 40 % de los contactos de 30 días; grave ≥ 80 % | Crear la oportunidad en automático |
 | E5 | Etapa que atora | Una etapa intermedia junta ≥ 40 % y su mediana ahí es > 14 días | Revisar qué falta en ese paso |
 | E6 | Perdidos sin motivo | ≥ 40 % de las perdidas (base: 10) | Motivo obligatorio |
-| E7 | Embudo mal armado | Más de 12 etapas, o ≥ 60 % de las etapas vacías | Rediseñarlo |
+| E7 | Embudo mal armado | Más de 16 etapas, o ≥ 60 % de las etapas vacías | Rediseñarlo |
 
 **Respuesta** (mensajes de 7 días)
 

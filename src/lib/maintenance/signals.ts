@@ -18,7 +18,7 @@ export const LIMITS = {
   E4: { base: 20, warn: 0.4, critical: 0.8 },
   E5: { base: 20, warn: 0.4, days: 14 },
   E6: { base: 10, warn: 0.4 },
-  E7: { base: 20, stages: 12, unused: 0.6 },
+  E7: { base: 20, stages: 16, unused: 0.6 },
   R1: { base: 15, warnMin: 60, criticalMin: 240, warn: 0.25, critical: 0.4 },
   R2: { base: 30, share: 0.3, minutes: 180 },
   R3: { base: 50, warn: 0.9, unknown: 0.3 },
@@ -87,7 +87,7 @@ export const SIGNALS: Record<SignalId, SignalInfo> = {
   R3: { title: "Casi todo es automático", tier: 1, solution: "R3", rule: "90% o más de lo que envían es automático" },
   B2: { title: "Piden no ser contactados", tier: 1, solution: "B2", rule: "10 bajas más en 30 días, o 3% o más de quienes escribieron lo pide" },
   B3: { title: "Ganados sin postventa", tier: 1, solution: "B3", rule: "A 60% o más de los ganados nadie les volvió a escribir" },
-  E7: { title: "Embudo mal armado", tier: 1, solution: "embudo", rule: "Más de 12 etapas, o 60% o más vacías" },
+  E7: { title: "Embudo mal armado", tier: 1, solution: "embudo", rule: "Más de 16 etapas, o 60% o más vacías" },
 }
 
 export type Finding = {

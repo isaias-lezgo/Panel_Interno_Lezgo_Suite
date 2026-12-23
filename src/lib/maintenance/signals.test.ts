@@ -72,7 +72,7 @@ const cases: [SignalId, Patch, Patch, Patch | null, Partial<SignalContext>?][] =
   ["E4", (r) => { r.contacts.byDay = days(10, () => ({ withoutOpportunity: 3 })) }, (r) => { r.contacts.byDay = days(10, () => ({ withoutOpportunity: 4 })) }, (r) => { r.contacts.byDay = {} }],
   ["E5", (r) => { r.funnel.worstStage = { name: "Visita", count: 40, medianDays: 14 } }, (r) => { r.funnel.worstStage = { name: "Visita", count: 40, medianDays: 15 } }, (r) => { r.funnel.open = 19 }],
   ["E6", (r) => { r.closed.lostNoReason = 7 }, (r) => { r.closed.lostNoReason = 8 }, (r) => { r.closed.lost = 9 }],
-  ["E7", (r) => { r.funnel.maxStages = 12 }, (r) => { r.funnel.maxStages = 13 }, (r) => { r.funnel.open = 19 }],
+  ["E7", (r) => { r.funnel.maxStages = 16 }, (r) => { r.funnel.maxStages = 17 }, (r) => { r.funnel.open = 19 }],
   ["R1", (r) => { r.messages.unanswered24h = 24 }, (r) => { r.messages.unanswered24h = 25 }, (r) => { r.messages.waiting = 14 }],
   ["R2", (r) => { r.messages.medianOffHoursMin = 180 }, (r) => { r.messages.medianOffHoursMin = 181 }, (r) => { r.messages.inbound = 29 }],
   ["R3", (r) => { r.messages.outbound = { person: 11, automatic: 89, unknown: 0 } }, (r) => { r.messages.outbound = { person: 10, automatic: 90, unknown: 0 } }, (r) => { r.messages.outbound = { person: 0, automatic: 60, unknown: 40 } }],
