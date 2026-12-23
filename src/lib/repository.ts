@@ -1167,6 +1167,10 @@ function isLezgoStaff(user: GhlUser) {
 const subaccountSlot = createLimiter(6)
 const ADVISORS_AT_ONCE = 4
 
+/** Etiquetas de la caché de Lezgo IA: toda, o la de una sola subcuenta. */
+export const LEZGO_IA_TAG = "lezgo-ia"
+export const lezgoIaLocationTag = (locationId: string) => `lezgo-ia-${locationId}`
+
 /**
  * Solo lo que usa la subcuenta: esto viaja en los argumentos de la caché, y
  * `unstable_cache` los escribe en el log cuando una revalidación falla.
@@ -1177,7 +1181,7 @@ const cachedLezgoIaLocations = unstable_cache(
       companyId ? [{ id, companyId, name, city, timezone }] : [],
     ),
   ["lezgo-ia-locations"],
-  { revalidate: 3600, tags: ["ghl-locations", "lezgo-ia"] },
+  { revalidate: 3600, tags: ["ghl-locations", LEZGO_IA_TAG] },
 )
 
 type LezgoIaLink = {
@@ -1191,11 +1195,15 @@ type LezgoIaLink = {
  * una entrada, la conserva. La llave no ve `readLezgoIaSubaccount`: si cambia
  * lo que devuelve, sube el `-v1`.
  */
-const cachedLezgoIaSubaccount = unstable_cache(
-  (link: LezgoIaLink) => subaccountSlot(() => readLezgoIaSubaccount(link)),
-  ["lezgo-ia-subaccount-v2"],
-  { revalidate: 3600, tags: ["ghl-locations", "lezgo-ia"] },
-)
+const cachedLezgoIaSubaccount = (link: LezgoIaLink) =>
+  unstable_cache(
+    (l: LezgoIaLink) => subaccountSlot(() => readLezgoIaSubaccount(l)),
+    ["lezgo-ia-subaccount-v2"],
+    {
+      revalidate: 3600,
+      tags: ["ghl-locations", LEZGO_IA_TAG, lezgoIaLocationTag(link.location.id)],
+    },
+  )(link)
 
 async function readLezgoIaSubaccount({ location, clientName }: LezgoIaLink) {
   // En la subcuenta propia el equipo Lezgo no es "staff de paso": son sus asesores.

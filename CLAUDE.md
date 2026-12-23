@@ -496,7 +496,13 @@ entre dos usuarios).
 padrón. `syncRoster()` (`src/lib/lezgo-ia/sync-roster.ts`) los crea y los pone
 al día con la app OAuth: "Empresa" son sus subcuentas y el campo "Rol Lezgo
 IA" su papel (Gerente, Asesor o los dos). Corre con "Actualizar contactos" en
-Padrón y, solo para la gente de esa subcuenta, al guardar una configuración.
+Padrón; al guardar una configuración, solo para la gente de esa subcuenta;
+cuando GHL avisa de un usuario creado, editado o borrado (`UserCreate`,
+`UserUpdate`, `UserDelete` de la app OAuth, por `/api/lezgo-ia/entrada`), solo
+para esa persona; y a las 4:00 am con la programación `lezgo-ia-padron`
+(`/api/lezgo-ia/padron/cron`), que recoge lo que el webhook no avisó. Los
+usuarios se guardan una hora en caché: quien necesite verlos frescos expira
+`LEZGO_IA_TAG` o la etiqueta de su subcuenta. Quien entra así llega sin línea.
 **El panel manda**: lo editado a mano en esos datos del contacto se pisa. No
 borra a nadie, un teléfono repetido entra sin teléfono, y a quien está en una
 subcuenta que falló al leerse (`unread`) no se le toca Empresa ni rol. Quién es
@@ -572,7 +578,9 @@ el `InboundMessage` de **todas** las subcuentas: la ruta descarta en sus
 primeras líneas lo que no sea de Lezgo Suite y del contacto de pruebas, con
 200 (un no-2xx se reintenta hasta 12 veces) y sin guardar nada. Entra con la
 firma de GHL (`X-GHL-Signature`, Ed25519; `src/lib/ghl/webhook-signature.ts`)
-o con `LEZGO_IA_WEBHOOK_SECRET`.
+o con `LEZGO_IA_WEBHOOK_SECRET`. GHL rota esa llave (la última vez, el 21 de
+diciembre de 2026): se le pide por su id, `X-GHL-Signature-Kid`, y no se
+escribe a mano salvo como respaldo.
 El motor sigue decidiendo con código cuándo avisar; el modelo solo entra
 cuando el asesor escribe. Del webhook se usa nada más el id del contacto: la
 pregunta se lee de la conversación en GHL. **Solo contesta al contacto de
@@ -720,7 +728,7 @@ pnpm build        # build de producción
 pnpm start        # sirve el build
 pnpm typecheck    # tsc --noEmit
 pnpm lint         # eslint
-pnpm test         # vitest, 39 archivos: Stripe y cobranza, clientes, filtros, uso de cuentas, entregas, pendientes, Lezgo IA, ritmo de GHL, hora, reintento y sesión
+pnpm test         # vitest, 40 archivos: Stripe y cobranza, clientes, filtros, uso de cuentas, entregas, pendientes, Lezgo IA, ritmo de GHL, hora, reintento y sesión
 pnpm db:push      # aplica el esquema a Neon — interactivo, necesita TTY
 pnpm db:generate  # escribe el SQL de la migración en drizzle/
 pnpm db:seed      # carga src/data/demo.ts en Neon — VACÍA las tablas primero
@@ -771,7 +779,8 @@ devuelven un error explicado en la interfaz.
   redirigen a `/entrar?next=` y las APIs responden 401. La única excepción es
   el `POST` a `/api/lezgo-ia/entrada`, el webhook de GHL, que exige la firma
   de GHL o `LEZGO_IA_WEBHOOK_SECRET`, y el `GET` a `/api/lezgo-ia/cron`,
-  `/api/lezgo-ia/cron/rapida` y `/api/clientes/uso/cron`, que exigen
+  `/api/lezgo-ia/cron/rapida`, `/api/lezgo-ia/padron/cron` y
+  `/api/clientes/uso/cron`, que exigen
   `CRON_SECRET` (`src/lib/cron-auth.ts`), y `/api/mcp`, que exige
   `PANEL_MCP_TOKEN` (`src/lib/mcp/auth.ts`). En producción, sin `PANEL_PASSWORD` no
   entra nadie. La protección de Vercel del proyecto es la estándar, que **no**

@@ -1,6 +1,6 @@
 "use server"
 
-import { refresh } from "next/cache"
+import { refresh, updateTag } from "next/cache"
 import { after } from "next/server"
 import { eq, inArray } from "drizzle-orm"
 import { z } from "zod"
@@ -11,7 +11,12 @@ import { runLezgoIa, type RunResult } from "@/lib/lezgo-ia/run"
 import { assignLines, lineLoad } from "@/lib/lezgo-ia/lines"
 import { buildRoster, whatsappNumber } from "@/lib/lezgo-ia/roster"
 import { syncRoster, type RosterSyncResult } from "@/lib/lezgo-ia/sync-roster"
-import { getLezgoIaData, getLezgoIaDelivery, isLezgoIaLocation } from "@/lib/repository"
+import {
+  getLezgoIaData,
+  getLezgoIaDelivery,
+  isLezgoIaLocation,
+  LEZGO_IA_TAG,
+} from "@/lib/repository"
 
 type Done = { ok: true } | { ok: false; error: string }
 
@@ -134,6 +139,8 @@ export async function runLezgoIaNow(
 /** Crea y actualiza en la subcuenta Lezgo IA el contacto de cada persona del padrón. */
 export async function syncRosterNow(): Promise<RosterSyncResult> {
   try {
+    // Los usuarios se guardan una hora: quien aprieta espera ver al que acaba de dar de alta.
+    updateTag(LEZGO_IA_TAG)
     const result = await syncRoster()
     refresh()
     return result
