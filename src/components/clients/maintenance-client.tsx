@@ -102,7 +102,9 @@ export function MaintenanceClient({
             {row.clientName}
           </Link>
           <span className="ml-2 text-xs font-normal text-muted-foreground">
-            {many ? `${row.locations.length} subcuentas` : row.locations[0]?.name}
+            {many
+              ? `${row.locations.length} subcuentas`
+              : row.locations[0]?.name !== row.clientName && row.locations[0]?.name}
           </span>
         </h2>
         <p className="num text-sm">

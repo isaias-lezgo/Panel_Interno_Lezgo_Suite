@@ -59,8 +59,13 @@ const startOf = (day: string) => `${day}T06:00:00.000Z`
 /** MM-DD-YYYY, como pide el filtro `date` de oportunidades. */
 const usDate = (day: string) => `${day.slice(5, 7)}-${day.slice(8, 10)}-${day.slice(0, 4)}`
 
-/** Todos los mensajes desde `since`, del más nuevo al más viejo. */
-export async function readMessages(client: GhlClient, read: Read, since: string) {
+/** Todos los mensajes desde `since`, del más nuevo al más viejo, hasta donde dé el tiempo. */
+export async function readMessages(
+  client: GhlClient,
+  read: Read,
+  since: string,
+  budgetMs = MESSAGE_BUDGET_MS,
+) {
   const started = Date.now()
   const messages: GhlMessage[] = []
   let cursor: string | undefined
@@ -70,7 +75,7 @@ export async function readMessages(client: GhlClient, read: Read, since: string)
     )
     messages.push(...page.messages)
     cursor = page.messages.length > 0 ? page.nextCursor : undefined
-    if (cursor && Date.now() - started > MESSAGE_BUDGET_MS) {
+    if (cursor && Date.now() - started > budgetMs) {
       return { messages: messages.slice(0, MESSAGES_IF_LATE), complete: false }
     }
   } while (cursor)

@@ -1,7 +1,7 @@
 import "server-only"
 
 import { unstable_cache, updateTag } from "next/cache"
-import { and, desc, eq, gte, inArray, isNull, max, ne, sql } from "drizzle-orm"
+import { and, desc, eq, gte, inArray, isNotNull, isNull, max, ne, sql } from "drizzle-orm"
 
 import * as demo from "@/data/demo"
 import { db, schema } from "@/db"
@@ -37,6 +37,7 @@ import {
 } from "@/lib/maintenance/board"
 import { outcomeOf, type Action, type SignalDay } from "@/lib/maintenance/followup"
 import { isFresh, reviewFindings } from "@/lib/maintenance/review"
+import { criticalConditions, pickQueue } from "@/lib/maintenance/queue"
 import { evaluate, type SignalContext } from "@/lib/maintenance/signals"
 import { latestMaintenance } from "@/lib/maintenance/sync"
 import {
@@ -922,6 +923,67 @@ export async function getMaintenanceBoard(rows: ClientRow[]): Promise<Maintenanc
     readAt: [...latest.values()].map((s) => s.readAt).sort().at(-1) ?? null,
     unread,
     error: null,
+  }
+}
+
+/** Las subcuentas que hoy le tocan a la revisión de Claude, en orden. */
+export async function listReviewQueue() {
+  if (!db) return { queue: [] }
+  const today = mexicoDay()
+  const rows = await listClientRows()
+  const reviews = schema.maintenanceReviews
+  const snapshots = schema.locationMaintenanceSnapshots
+  const [usage, latest, reviewed] = await Promise.all([
+    getUsageBoard(rows),
+    latestMaintenance(),
+    // La última revisión terminada y la lectura de ese mismo día.
+    db
+      .selectDistinctOn([reviews.ghlLocationId], {
+        id: reviews.ghlLocationId,
+        day: reviews.day,
+        reading: snapshots.reading,
+      })
+      .from(reviews)
+      .leftJoin(
+        snapshots,
+        and(eq(snapshots.ghlLocationId, reviews.ghlLocationId), eq(snapshots.day, reviews.day)),
+      )
+      .where(isNotNull(reviews.reviewedAt))
+      .orderBy(reviews.ghlLocationId, desc(reviews.day)),
+  ])
+  const wonAt = new Map(rows.map((r) => [r.id, r.wonAt]))
+  const live = usage.rows.flatMap((u) => {
+    const reading = latest.get(u.locationId)?.reading
+    if (u.orphaned || reading?.access !== "ok") return []
+    const last = reviewed.find((r) => r.id === u.locationId)
+    const ramp = daysBetween(wonAt.get(u.clientId)!, today) < RAMP_DAYS
+    const before =
+      last?.reading?.access === "ok" ? criticalConditions(last.reading, last.day) : []
+    return {
+      name: u.locationName,
+      client: u.clientName,
+      locationId: u.locationId,
+      reviewedDay: last?.day ?? null,
+      // En arranque no se le recomienda nada, así que no se adelanta.
+      newCritical:
+        !ramp && criticalConditions(reading, today).some((c) => !before.includes(c)),
+      zombie: u.usage?.status === "zombie",
+      ramp,
+      automatic: reading.messages.outbound.automatic,
+      writers: reading.messages.writers,
+    }
+  })
+  return {
+    queue: pickQueue(live, today).map((id) => {
+      const a = live.find((l) => l.locationId === id)!
+      return {
+        subaccountId: id,
+        subaccount: a.name,
+        client: a.client,
+        lastReview: a.reviewedDay,
+        newCritical: a.newCritical,
+      }
+    }),
   }
 }
 
