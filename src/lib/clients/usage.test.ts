@@ -9,6 +9,7 @@ import {
   usageDays,
   usageGroup,
   usageHeadline,
+  type UsagePayment,
   type UsageReading,
 } from "./usage"
 
@@ -84,22 +85,93 @@ describe("classifyUsage", () => {
     expect(status(reading(() => 0, email))).toBe("risk")
   })
 
-  it("los primeros 45 días no se juzga, y seguir en implementación no lo alarga", () => {
+  it("seguir en implementación no alarga los 45 días", () => {
     const empty = reading(() => 0, silent)
-    const implementing = { stage: "Proceso de Implementación", wonAt: "2026-11-07" }
-    expect(classifyUsage(empty, implementing, today).reasons[0]).toBe(
-      "En implementación, cliente desde hace 44 días",
-    )
-    expect(status(empty, { ...implementing, wonAt: "2026-11-06" })).toBe("zombie")
+    const implementing = { stage: "Proceso de Implementación", wonAt: "2026-11-06" }
+    expect(status(empty, implementing)).toBe("zombie")
     expect(status(empty, { ...client, wonAt: "2026-11-06" })).toBe("zombie")
-    const recent = classifyUsage(empty, { ...client, wonAt: "2026-11-11" }, today)
-    expect(recent.status).toBe("starting")
-    // No se juzga, pero la señal no se esconde.
-    expect(recent.reasons).toEqual(["Cliente desde hace 40 días", "Sin leads en 30 días"])
+    expect(classifyUsage(empty, { ...implementing, wonAt: "2026-12-10" }, today)).toMatchObject({
+      status: "starting",
+      reasons: ["En implementación, cliente desde hace 11 días"],
+    })
   })
 
   it("sin acceso manda sobre todo lo demás", () => {
     expect(status(reading(() => 50, { access: "inactive" }))).toBe("no_access")
+  })
+})
+
+describe("metas de arranque", () => {
+  const at = (r: UsageReading, wonAt: string) => classifyUsage(r, { ...client, wonAt }, today)
+
+  it("a los 14 días ya debe conversar", () => {
+    expect(at(reading(() => 1, silent), "2026-12-08").status).toBe("starting")
+    expect(at(reading(() => 1, silent), "2026-12-07")).toMatchObject({
+      status: "stalled",
+      reasons: ["Todavía no conversa con sus leads", "Cliente desde hace 14 días"],
+    })
+  })
+
+  it("a los 30 días ya le deben llegar leads, y seguirle llegando", () => {
+    const few = reading((i) => (i < 5 ? 1 : 0))
+    expect(at(few, "2026-11-22").status).toBe("starting")
+    expect(at(few, "2026-11-21").status).toBe("stalled")
+    expect(at(reading((i) => (i < 7 ? 0 : 3)), "2026-11-21").status).toBe("stalled")
+    expect(at(reading(() => 1), "2026-11-21").status).toBe("starting")
+  })
+
+  it("se vigila, no se confunde con una cuenta sana", () => {
+    const usage = at(reading(() => 0, silent), "2026-11-15")
+    expect(usageGroup({ orphaned: false, usage })).toBe("watch")
+  })
+})
+
+describe("señales combinadas", () => {
+  const paid = (r: UsageReading, payment: UsagePayment) =>
+    classifyUsage(r, { ...client, payment }, today)
+  const quieter = { messages30: 580, messagesPrev30: 1000 }
+
+  it("40% menos mensajes avisa aunque los leads aguanten", () => {
+    expect(status(reading(() => 5, quieter))).toBe("declining")
+    expect(status(reading(() => 5, { ...quieter, messages30: 620 }))).toBe("stable")
+    // Con poca base, es ruido.
+    expect(status(reading(() => 5, { messages30: 20, messagesPrev30: 190 }))).toBe("stable")
+  })
+
+  it("dos alertas a la vez piden actuar", () => {
+    const u = classifyUsage(reading((i) => (i < 30 ? 6 : 10), quieter), client, today)
+    expect(u.status).toBe("risk")
+    expect(u.signals?.map((s) => s.key)).toEqual(["leads", "messages"])
+  })
+
+  it("un pago vencido basta, aunque la cuenta esté muy viva", () => {
+    const u = paid(reading(() => 20), { state: "overdue" })
+    expect(u.status).toBe("risk")
+    expect(usageHeadline(u)).toEqual({
+      value: "Pago vencido",
+      detail: "Stripe no ha podido cobrarle",
+      extra: ["600 leads en 30 días"],
+    })
+  })
+
+  it("una cancelación programada basta; un cobro en pausa solo se vigila", () => {
+    expect(paid(reading(() => 20), { state: "ending", day: "2027-01-12" }).status).toBe("risk")
+    expect(paid(reading(() => 20), { state: "paused" }).status).toBe("declining")
+    expect(paid(reading(() => 20), { state: "ok" }).status).toBe("busy")
+  })
+
+  it("no saber del pago no se confunde con ir al corriente", () => {
+    expect(classifyUsage(reading(() => 5), client, today).paymentKnown).toBe(false)
+    expect(paid(reading(() => 5), { state: "ok" }).paymentKnown).toBe(true)
+  })
+
+  it("desactivada por falta de pago no se esconde en Sin acceso", () => {
+    const closed = reading(() => 0, { access: "inactive" })
+    expect(paid(closed, { state: "overdue" })).toMatchObject({
+      status: "risk",
+      reasons: ["Pago vencido en Stripe", "Desactivada en GoHighLevel"],
+    })
+    expect(paid(closed, { state: "none" }).status).toBe("no_access")
   })
 })
 

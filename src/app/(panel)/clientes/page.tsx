@@ -169,7 +169,8 @@ async function UsageSection({
         initialView={view}
       />
       <p className="text-xs text-muted-foreground">
-        Se lee de GoHighLevel cada madrugada. Un lead es un contacto nuevo; cuentan
+        Leads y mensajes se leen de GoHighLevel cada madrugada; los pagos, de Stripe.
+        Un vencido no suma al MRR en riesgo, porque hoy no se cobra. Un lead es un contacto nuevo; cuentan
         solo días completos y se descartan los días que parecen una importación.
         GoHighLevel no nos dice si un WhatsApp está desconectado: el silencio es la
         señal. Cada curva son los leads de 60 días en su propia escala: compara

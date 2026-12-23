@@ -65,6 +65,7 @@ import {
   type UsageReading,
   type UsageStatus,
 } from "@/lib/clients/usage"
+import { paymentByLocation } from "@/lib/clients/payment"
 import { isMissingTable, latestSnapshots } from "@/lib/clients/usage-sync"
 import { attribution, isLive } from "@/lib/clients/subscriptions"
 import { noteImageSrc } from "@/lib/implementations/note-images"
@@ -378,7 +379,7 @@ export function baseCurrency(): Currency {
  */
 const cachedPortfolio = unstable_cache(
   () => listPortfolioSubscriptions(),
-  ["stripe-portfolio-v2"],
+  ["stripe-portfolio-v3"],
   { revalidate: 3600, tags: ["stripe"] },
 )
 
@@ -636,10 +637,13 @@ const USAGE_HISTORY_DAYS = 120
  * cartera tarda cerca de un minuto. `rows` es lo que da `listClientRows()`.
  */
 export async function getUsageBoard(rows: ClientRow[]): Promise<UsageBoard> {
-  const [links, { options: locations }] = await Promise.all([
+  const [links, { options: locations }, subLinks, { list: portfolio }] = await Promise.all([
     listLocationLinks(),
     listLocationOptions(),
+    listSubscriptionLinks(),
+    portfolioOrNull(),
   ])
+  const payments = paymentByLocation(subLinks, links, portfolio)
 
   type Snapshot = { ghlLocationId: string; day: string; readAt: string; reading: UsageReading }
   let latest = new Map<string, Snapshot>()
@@ -683,7 +687,11 @@ export async function getUsageBoard(rows: ClientRow[]): Promise<UsageBoard> {
       if (!client) return []
       const snapshot = latest.get(l.ghlLocationId)
       const usage = snapshot
-        ? classifyUsage(snapshot.reading, client, snapshot.day)
+        ? classifyUsage(
+            snapshot.reading,
+            { ...client, payment: payments.get(l.ghlLocationId) },
+            snapshot.day,
+          )
         : null
       const past = history.get(l.ghlLocationId) ?? []
       return [

@@ -3,12 +3,14 @@ import "server-only"
 import { desc, eq, ne } from "drizzle-orm"
 
 import { db, schema } from "@/db"
+import { listPortfolioSubscriptions, stripeEnabled } from "@/lib/stripe/client"
 import { GhlClient, GhlError, isTransientGhlError } from "@/lib/ghl/client"
 import { agencyToken, locationToken, oauthConfigured } from "@/lib/ghl/oauth"
 import { createPacedReader } from "@/lib/ghl/pace"
 import { mapLimit } from "@/lib/map-limit"
 import { mexicoDay } from "@/lib/time"
 
+import { paymentByLocation } from "./payment"
 import {
   classifyUsage,
   shiftDay,
@@ -144,7 +146,7 @@ export async function syncUsage(): Promise<UsageSyncResult> {
   }
 
   try {
-    const [links, lastDays] = await Promise.all([
+    const [links, lastDays, payments] = await Promise.all([
       database
         .select({
           id: schema.clientGhlLocations.ghlLocationId,
@@ -158,6 +160,7 @@ export async function syncUsage(): Promise<UsageSyncResult> {
         )
         .where(ne(schema.clientGhlLocations.linkedBy, "excluded")),
       latestSnapshots(),
+      readPayments(),
     ])
     const queue = links
       .map((l) => ({ ...l, last: lastDays.get(l.id) }))
@@ -176,7 +179,11 @@ export async function syncUsage(): Promise<UsageSyncResult> {
         const reading = await readUsage(id, today, last?.reading.leadsByDay)
         const row = {
           reading,
-          status: classifyUsage(reading, { stage, wonAt }, today).status,
+          status: classifyUsage(
+            reading,
+            { stage, wonAt, payment: payments.get(id) },
+            today,
+          ).status,
           readAt: new Date().toISOString(),
         }
         await database
@@ -204,6 +211,22 @@ export async function syncUsage(): Promise<UsageSyncResult> {
         ? "Falta la tabla de uso en Neon: corre pnpm db:push."
         : "No se pudo leer el uso. Inténtalo de nuevo.",
     }
+  }
+}
+
+/** Sin Stripe la foto se toma igual; el pago se vuelve a mirar al mostrarla. */
+async function readPayments() {
+  if (!stripeEnabled()) return new Map<string, never>()
+  try {
+    const [subs, locations, portfolio] = await Promise.all([
+      db!.select().from(schema.clientStripeSubscriptions),
+      db!.select().from(schema.clientGhlLocations),
+      listPortfolioSubscriptions(),
+    ])
+    return paymentByLocation(subs, locations, portfolio)
+  } catch (error) {
+    console.error("No se pudieron leer los pagos para el uso", error)
+    return new Map<string, never>()
   }
 }
 

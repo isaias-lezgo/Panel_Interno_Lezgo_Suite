@@ -171,6 +171,8 @@ export type PortfolioSubscription = {
   /** Alta, `YYYY-MM-DD` en GMT-6. */
   createdAt: string
   canceledAt: string | null
+  /** Último día si la cancelación ya está programada y sigue viva. */
+  cancelsAt: string | null
 }
 
 export type LocationLink = {

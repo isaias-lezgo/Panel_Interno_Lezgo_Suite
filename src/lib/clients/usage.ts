@@ -1,4 +1,4 @@
-import { daysBetween, mexicoDay } from "@/lib/time"
+import { daysBetween, formatInMexico, mexicoDay } from "@/lib/time"
 
 /**
  * Qué tan viva está una subcuenta, para ver venir una cancelación. En Neon
@@ -26,6 +26,11 @@ const WEEK_DROP = 0.5
 /** Con menos base que esto, un porcentaje es ruido. */
 const MONTH_BASE = 20
 const WEEK_BASE = 10
+const MESSAGE_DROP = 0.4
+const MESSAGE_BASE = 200
+/** Metas de arranque: a los 14 días ya conversa; a los 30 ya le llegan leads. */
+const START_MESSAGES_DAY = 14
+const START_LEADS_DAY = 30
 
 export type UsageAccess = "ok" | "inactive" | "missing" | "denied"
 
@@ -47,6 +52,7 @@ export type UsageReading = {
 export type UsageStatus =
   | "zombie"
   | "risk"
+  | "stalled"
   | "declining"
   | "stable"
   | "busy"
@@ -57,6 +63,7 @@ export type UsageStatus =
 export const usageOrder: UsageStatus[] = [
   "zombie",
   "risk",
+  "stalled",
   "declining",
   "stable",
   "busy",
@@ -72,12 +79,17 @@ export const usageLabel: Record<
   risk: {
     label: "En riesgo",
     tone: "risk",
-    rule: "Menos de 10 leads en 30 días, o 7 días sin mensajes",
+    rule: "Pago vencido o cancelación programada, menos de 10 leads en 30 días, 7 días sin mensajes, o dos alertas a la vez",
+  },
+  stalled: {
+    label: "Arranque atorado",
+    tone: "warn",
+    rule: "Menos de 45 días de cliente y sin conversar al día 14 o sin leads constantes al día 30",
   },
   declining: {
-    label: "En declive",
+    label: "Con alerta",
     tone: "warn",
-    rule: "Leads: 30% menos en el mes o 50% menos en la semana",
+    rule: "Una alerta: leads 30% abajo en el mes o 50% en la semana, mensajes 40% abajo, o cobro en pausa",
   },
   stable: { label: "Estable", tone: "live", rule: "Sin alertas" },
   busy: {
@@ -88,13 +100,35 @@ export const usageLabel: Record<
   starting: {
     label: "En arranque",
     tone: "build",
-    rule: "Ganada hace menos de 45 días, esté o no en implementación; no se juzga",
+    rule: "Ganada hace menos de 45 días y cumpliendo sus metas de arranque",
   },
   no_access: { label: "Sin acceso", tone: "idle", rule: "GoHighLevel no deja leerla" },
 }
 
+/** El pago de la subcuenta en Stripe; lo arma `payment.ts`. */
+export type UsagePayment =
+  | { state: "ok" | "overdue" | "paused" | "none" }
+  /** Todo lo que se le cobra ya tiene fecha de fin. */
+  | { state: "ending"; day: string }
+
+export type SignalKey = "payment" | "leads" | "messages"
+
+/** Algo que anda mal. `critical` basta para actuar; `warn` pide vigilar. */
+export type UsageSignal = {
+  key: SignalKey
+  level: "warn" | "critical"
+  /** La frase completa; `value` y `detail` son lo mismo en formato de cifra. */
+  texts: string[]
+  value: string
+  detail: string
+}
+
 export type Usage = {
   status: UsageStatus
+  /** Lo que falla, de lo más grave a lo menos. Vacío o ausente: nada. */
+  signals?: UsageSignal[]
+  /** `false` o ausente: no se sabe cómo va el pago, que no es ir bien. */
+  paymentKnown?: boolean
   /** Por qué quedó así, en frases cortas. */
   reasons: string[]
   leads30: number
@@ -109,7 +143,12 @@ export type Usage = {
 }
 
 /** El cliente, en lo que importa para juzgar el uso. */
-export type UsageContext = { stage: string; wonAt: string }
+export type UsageContext = {
+  stage: string
+  wonAt: string
+  /** Ausente si no se sabe: sin Stripe o sin suscripción enlazada. */
+  payment?: UsagePayment | null
+}
 
 /** `day` desplazado `delta` días. */
 export function shiftDay(day: string, delta: number) {
@@ -154,16 +193,152 @@ const accessReason: Record<Exclude<UsageAccess, "ok">, string> = {
   denied: "La app Lezgo AI no tiene acceso",
 }
 
+const dayLabel = (day: string) =>
+  formatInMexico(day, "es-MX", { day: "numeric", month: "short" })
+
+function paymentSignal(payment: UsagePayment | null | undefined): UsageSignal | null {
+  const signal = (
+    level: UsageSignal["level"],
+    text: string,
+    value: string,
+    detail: string,
+  ): UsageSignal => ({ key: "payment", level, texts: [text], value, detail })
+  switch (payment?.state) {
+    case "overdue":
+      return signal("critical", "Pago vencido en Stripe", "Pago vencido", "Stripe no ha podido cobrarle")
+    case "ending":
+      return signal(
+        "critical",
+        `Su suscripción termina el ${dayLabel(payment.day)}`,
+        "Se va",
+        `su suscripción termina el ${dayLabel(payment.day)}`,
+      )
+    case "paused":
+      return signal("warn", "Cobro en pausa en Stripe", "Cobro en pausa", "en Stripe")
+    case "none":
+      return signal("warn", "Sin suscripción vigente en Stripe", "Sin suscripción", "vigente en Stripe")
+    default:
+      return null
+  }
+}
+
+function leadsSignal(n: Pick<Usage, "leads30" | "leadsPrev30" | "week" | "usualWeek">): UsageSignal | null {
+  const { leads30, leadsPrev30, week, usualWeek } = n
+  if (leads30 < LOW_LEADS) {
+    return {
+      key: "leads",
+      level: "critical",
+      texts: [
+        leads30 === 0 ? "Sin leads en 30 días" : `Solo ${plural(leads30, "lead", "leads")} en 30 días`,
+      ],
+      value: plural(leads30, "lead", "leads"),
+      detail: `en 30 días; ${leadsPrev30 === 1 ? "era" : "eran"} ${leadsPrev30.toLocaleString("es-MX")}`,
+    }
+  }
+  const drops: { drop: number; text: string; detail: string }[] = []
+  if (leadsPrev30 >= MONTH_BASE && leads30 <= leadsPrev30 * (1 - MONTH_DROP)) {
+    const drop = dropOf(leads30, leadsPrev30)
+    drops.push({
+      drop,
+      text: `${drop}% menos leads que los 30 días previos`,
+      detail: `${plural(leads30, "lead", "leads")} en 30 días; eran ${leadsPrev30.toLocaleString("es-MX")}`,
+    })
+  }
+  if (usualWeek >= WEEK_BASE && week <= usualWeek * (1 - WEEK_DROP)) {
+    const text = `${plural(week, "lead", "leads")} en 7 días; lo normal eran ${Math.round(usualWeek)}`
+    drops.push({ drop: dropOf(week, usualWeek), text, detail: text })
+  }
+  if (drops.length === 0) return null
+  const worst = drops.reduce((a, b) => (b.drop > a.drop ? b : a))
+  return {
+    key: "leads",
+    level: "warn",
+    texts: drops.map((d) => d.text),
+    value: `−${worst.drop}%`,
+    detail: worst.detail,
+  }
+}
+
+/** `silent`: días desde el último mensaje, o `null` si no hubo en 60 días. */
+function messagesSignal(reading: UsageReading, silent: number | null): UsageSignal | null {
+  const { messages30, messagesPrev30 } = reading
+  // Sin `lastMessageAt` pero con mensajes en la ventana anterior, calló hace más de 30 días.
+  const talkedBefore = silent !== null || messagesPrev30 > 0
+  if (talkedBefore && (silent === null || silent >= SILENT_DAYS)) {
+    const text =
+      silent === null || silent >= 30
+        ? "Más de 30 días sin mensajes"
+        : `${silent} días sin mensajes: revisa si su WhatsApp sigue conectado`
+    return { key: "messages", level: "critical", texts: [text], value: "Sin mensajes", detail: text }
+  }
+  if (messagesPrev30 >= MESSAGE_BASE && messages30 <= messagesPrev30 * (1 - MESSAGE_DROP)) {
+    const drop = dropOf(messages30, messagesPrev30)
+    return {
+      key: "messages",
+      level: "warn",
+      texts: [`${drop}% menos mensajes que los 30 días previos`],
+      value: `−${drop}%`,
+      detail: `${plural(messages30, "mensaje", "mensajes")} en 30 días; eran ${messagesPrev30.toLocaleString("es-MX")}`,
+    }
+  }
+  return null
+}
+
+/** Lo que un cliente nuevo ya debería haber logrado a su edad. */
+function startingSignals(
+  age: number,
+  silent: number | null,
+  n: Pick<Usage, "leads30" | "week">,
+): UsageSignal[] {
+  const out: UsageSignal[] = []
+  if (age >= START_LEADS_DAY && (n.leads30 < LOW_LEADS || n.week === 0)) {
+    const few = n.leads30 < LOW_LEADS
+    const value = few ? plural(n.leads30, "lead", "leads") : "0 leads"
+    const detail = few ? "en 30 días; aún no arranca" : "en 7 días, aunque ya le llegaban"
+    out.push({
+      key: "leads",
+      level: "warn",
+      texts: [
+        few
+          ? n.leads30 === 0
+            ? "Sin leads en 30 días"
+            : `Solo ${plural(n.leads30, "lead", "leads")} en 30 días`
+          : "Sin leads en 7 días, aunque ya le llegaban",
+      ],
+      value,
+      detail,
+    })
+  }
+  if (age >= START_MESSAGES_DAY && (silent === null || silent >= SILENT_DAYS)) {
+    const text =
+      silent === null ? "Todavía no conversa con sus leads" : `${silent} días sin mensajes`
+    out.push({
+      key: "messages",
+      level: "warn",
+      texts: [text],
+      value: "Sin mensajes",
+      detail: silent === null ? "todavía no conversa con sus leads" : `desde hace ${silent} días`,
+    })
+  }
+  return out
+}
+
 /** `today` es el día en que se leyó, en GMT-6. */
 export function classifyUsage(
   reading: UsageReading,
   context: UsageContext,
   today: string,
 ): Usage {
+  const payment = paymentSignal(context.payment)
   if (reading.access !== "ok") {
+    // Desactivada y sin pagar suele ser lo mismo: eso todavía se puede salvar.
+    const unpaid = payment?.level === "critical"
+    const why = accessReason[reading.access]
     return {
-      status: "no_access",
-      reasons: [accessReason[reading.access]],
+      status: unpaid ? "risk" : "no_access",
+      signals: payment ? [payment] : [],
+      paymentKnown: Boolean(context.payment),
+      reasons: unpaid ? [...payment.texts, why] : [why, ...(payment?.texts ?? [])],
       leads30: 0,
       leadsPrev30: 0,
       week: 0,
@@ -181,80 +356,73 @@ export function classifyUsage(
   const sum = (from: number, to: number) =>
     leads.slice(from, to).reduce((s, n) => s + n, 0)
 
-  const leads30 = sum(0, 30)
-  const leadsPrev30 = sum(30, 60)
-  const week = sum(0, 7)
-  const usualWeek = sum(7, 35) / 4
+  const counts = {
+    leads30: sum(0, 30),
+    leadsPrev30: sum(30, 60),
+    week: sum(0, 7),
+    usualWeek: sum(7, 35) / 4,
+  }
   const trend = Array.from({ length: USAGE_DAYS / TREND_DAYS }, (_, i) =>
     sum(i * TREND_DAYS, (i + 1) * TREND_DAYS),
   ).reverse()
   const since = (at: string | null) => (at ? daysBetween(mexicoDay(at), today) : null)
   const silent = since(reading.lastMessageAt)
-  const result = (status: UsageStatus, reasons: string[]): Usage => ({
+  const result = (
+    status: UsageStatus,
+    signals: UsageSignal[],
+    reasons = signals.flatMap((s) => s.texts),
+  ): Usage => ({
     status,
+    signals,
+    paymentKnown: Boolean(context.payment),
     reasons,
-    leads30,
-    leadsPrev30,
-    week,
-    usualWeek,
+    ...counts,
     trend,
     imports,
   })
 
-  const risk: string[] = []
-  if (leads30 < LOW_LEADS) {
-    risk.push(
-      leads30 === 0 ? "Sin leads en 30 días" : `Solo ${plural(leads30, "lead", "leads")} en 30 días`,
-    )
-  }
-  // Sin `lastMessageAt` pero con mensajes en la ventana anterior, calló hace más de 30 días.
-  const talkedBefore = silent !== null || reading.messagesPrev30 > 0
-  if (talkedBefore && (silent === null || silent >= SILENT_DAYS)) {
-    risk.push(
-      silent === null || silent >= 30
-        ? "Más de 30 días sin mensajes"
-        : `${silent} días sin mensajes: revisa si su WhatsApp sigue conectado`,
-    )
-  }
-  // No se juzga, pero lo que en otra cuenta sería una alerta se dice igual. La
-  // etapa solo cambia el texto: una implementación olvidada en GHL no puede
-  // esconder para siempre a una cuenta que se apaga.
+  // Un cliente nuevo no se compara con su pasado, que no tiene, sino con sus
+  // metas de arranque. La etapa de GHL solo cambia el texto: una olvidada en
+  // implementación no puede esconder para siempre a una cuenta que se apaga.
   const age = Math.max(0, daysBetween(context.wonAt, today))
   if (age < NEW_CLIENT_DAYS) {
     const since = `liente desde hace ${plural(age, "día", "días")}`
-    return result("starting", [
-      context.stage.toLowerCase().includes("implementaci")
-        ? `En implementación, c${since}`
-        : `C${since}`,
-      ...risk,
-    ])
+    const intro = context.stage.toLowerCase().includes("implementaci")
+      ? `En implementación, c${since}`
+      : `C${since}`
+    const missed = startingSignals(age, silent, counts)
+    const signals = [...(payment ? [payment] : []), ...missed]
+    const texts = signals.flatMap((s) => s.texts)
+    if (payment?.level === "critical") return result("risk", signals, [...texts, intro])
+    if (missed.length > 0) return result("stalled", signals, [...texts, intro])
+    return result("starting", signals, [intro, ...texts])
   }
+
+  const signals = [
+    payment,
+    leadsSignal(counts),
+    messagesSignal(reading, silent),
+  ].filter((s) => s !== null)
+  // Estable: entre iguales se queda el orden pago, leads, mensajes.
+  signals.sort((a, b) => Number(b.level === "critical") - Number(a.level === "critical"))
 
   const noMessages = silent === null || silent >= 30
-  if (leads30 === 0 && noMessages && reading.messages30 === 0) {
-    return result("zombie", ["30 días sin leads ni mensajes"])
+  if (counts.leads30 === 0 && noMessages && reading.messages30 === 0) {
+    return result("zombie", signals, [
+      "30 días sin leads ni mensajes",
+      ...(payment?.texts ?? []),
+    ])
   }
-
-  if (risk.length > 0) return result("risk", risk)
-
-  const decline: string[] = []
-  if (leadsPrev30 >= MONTH_BASE && leads30 <= leadsPrev30 * (1 - MONTH_DROP)) {
-    decline.push(`${dropOf(leads30, leadsPrev30)}% menos leads que los 30 días previos`)
-  }
-  if (usualWeek >= WEEK_BASE && week <= usualWeek * (1 - WEEK_DROP)) {
-    decline.push(
-      `${plural(week, "lead", "leads")} en 7 días; lo normal eran ${Math.round(usualWeek)}`,
-    )
-  }
-  if (decline.length > 0) return result("declining", decline)
+  if (signals.length > 1 || signals[0]?.level === "critical") return result("risk", signals)
+  if (signals.length === 1) return result("declining", signals)
 
   const teamSilent = since(reading.lastTeamMessageAt)
-  const perDay = leads30 / 30
+  const perDay = counts.leads30 / 30
   if (perDay >= BUSY_PER_DAY && teamSilent !== null && teamSilent <= TEAM_REPLY_DAYS) {
-    return result("busy", [`${Math.round(perDay)} leads al día y el equipo contesta`])
+    return result("busy", [], [`${Math.round(perDay)} leads al día y el equipo contesta`])
   }
   if (perDay >= BUSY_PER_DAY) {
-    return result("stable", [
+    return result("stable", [], [
       `${Math.round(perDay)} leads al día, pero ${
         teamSilent === null
           ? "nadie del equipo ha escrito"
@@ -262,9 +430,9 @@ export function classifyUsage(
       }`,
     ])
   }
-  return result("stable", [
+  return result("stable", [], [
     reading.messages30 === 0
-      ? `${plural(leads30, "lead", "leads")} y ningún mensaje en 30 días, sin contar correos`
+      ? `${plural(counts.leads30, "lead", "leads")} y ningún mensaje en 30 días, sin contar correos`
       : "Sin alertas",
   ])
 }
@@ -319,6 +487,7 @@ export type UsageGroup =
 const groupOf: Record<UsageStatus, UsageGroup> = {
   zombie: "act",
   risk: "act",
+  stalled: "watch",
   declining: "watch",
   stable: "healthy",
   busy: "healthy",
@@ -332,44 +501,28 @@ export function usageGroup(row: { orphaned: boolean; usage: Usage | null }): Usa
 }
 
 /**
- * La cifra grande de la tarjeta, lo que la explica y las demás alertas. Solo
- * para lo que pide atención: zombi, en riesgo o en declive.
+ * La cifra grande de la tarjeta, lo que la explica y lo demás que falla. Solo
+ * para lo que pide atención.
  */
 export function usageHeadline(usage: Usage): {
   value: string
   detail: string
   extra: string[]
 } {
-  const { leads30, leadsPrev30, week, usualWeek, reasons } = usage
-  if (usage.status === "declining") {
-    const month = leadsPrev30 >= MONTH_BASE ? dropOf(leads30, leadsPrev30) : 0
-    const recent = usualWeek >= WEEK_BASE ? dropOf(week, usualWeek) : 0
-    return recent > month
-      ? {
-          value: `−${recent}%`,
-          detail: `${plural(week, "lead", "leads")} en 7 días; lo normal eran ${Math.round(usualWeek)}`,
-          extra: [],
-        }
-      : {
-          value: `−${month}%`,
-          detail: `${plural(leads30, "lead", "leads")} en 30 días; eran ${leadsPrev30.toLocaleString("es-MX")}`,
-          extra: [],
-        }
+  const { leads30, reasons } = usage
+  if (usage.status === "zombie") {
+    return { value: plural(leads30, "lead", "leads"), detail: "ni mensajes en 30 días", extra: reasons.slice(1) }
   }
-  if (usage.status === "zombie" || leads30 < LOW_LEADS) {
-    return {
-      value: plural(leads30, "lead", "leads"),
-      detail:
-        usage.status === "zombie"
-          ? "ni mensajes en 30 días"
-          : `en 30 días; ${leadsPrev30 === 1 ? "era" : "eran"} ${leadsPrev30.toLocaleString("es-MX")}`,
-      extra: usage.status === "zombie" ? [] : reasons.slice(1),
-    }
-  }
+  const top = usage.signals?.[0]
+  if (!top) return { value: plural(leads30, "lead", "leads"), detail: reasons[0], extra: [] }
+  const extra = reasons.filter((r) => !top.texts.includes(r))
   return {
-    value: "Sin mensajes",
-    detail: reasons[0],
-    extra: [`${plural(leads30, "lead", "leads")} en 30 días`],
+    value: top.value,
+    detail: top.detail,
+    extra:
+      extra.length === 0 && top.key !== "leads"
+        ? [`${plural(leads30, "lead", "leads")} en 30 días`]
+        : extra,
   }
 }
 

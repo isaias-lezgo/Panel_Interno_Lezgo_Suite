@@ -2,13 +2,14 @@
 
 import { useState } from "react"
 import Link from "next/link"
-import { ChevronDownIcon } from "lucide-react"
+import { CheckIcon, ChevronDownIcon, CircleAlertIcon, MinusIcon, TriangleAlertIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import {
   usageGroup,
   usageHeadline,
   usageLabel,
+  type SignalKey,
   type Usage,
   type UsageGroup,
 } from "@/lib/clients/usage"
@@ -60,7 +61,10 @@ export function groupRows(rows: UsageRow[]) {
   for (const row of rows) groups[usageGroup(row)].push(row)
   const byMrr = (a: UsageRow, b: UsageRow) =>
     (b.mrr ?? -1) - (a.mrr ?? -1) || a.locationName.localeCompare(b.locationName, "es")
-  groups.act.sort(byMrr)
+  // Un pago vencido no suma MRR: por importe quedaría hasta abajo.
+  const unpaid = (r: UsageRow) =>
+    Number(r.usage?.signals?.some((x) => x.key === "payment" && x.level === "critical") ?? false)
+  groups.act.sort((a, b) => unpaid(b) - unpaid(a) || byMrr(a, b))
   groups.watch.sort(byMrr)
   groups.healthy.sort((a, b) => (b.usage?.leads30 ?? 0) - (a.usage?.leads30 ?? 0))
   // Las que traen una señal rara, arriba.
@@ -93,7 +97,7 @@ export function UsageBoardView({ rows, currency }: { rows: UsageRow[]; currency:
           ))}
         </Column>
 
-        <Column group="watch" total={groups.watch.length} empty="Nadie viene a la baja.">
+        <Column group="watch" total={groups.watch.length} empty="Nadie con alertas.">
           {groups.watch.map((r) => (
             <AlertCard key={r.locationId} row={r} currency={currency} />
           ))}
@@ -200,7 +204,10 @@ function AlertCard({ row, currency }: { row: UsageRow; currency: Currency }) {
         <span className="shrink-0 text-right text-sm">
           <span className="num block">
             {row.mrr === null ? (
-              <span className="text-xs text-muted-foreground">Sin MRR</span>
+              <span className="text-xs text-muted-foreground">
+                {/* El MRR es lo que se cobra hoy: vencido o en pausa no es "no paga nada". */}
+                {usage.signals?.some((s) => s.key === "payment") ? "Sin cobro activo" : "Sin MRR"}
+              </span>
             ) : (
               money(row.mrr, currency)
             )}
@@ -221,7 +228,60 @@ function AlertCard({ row, currency }: { row: UsageRow; currency: Currency }) {
         </span>
       ))}
       <Trend points={usage.trend} tone={tone} className="mt-3 h-12 w-full" />
+      <Signals usage={usage} />
     </Link>
+  )
+}
+
+const signalLabel: [SignalKey, string][] = [
+  ["payment", "Pagos"],
+  ["leads", "Leads"],
+  ["messages", "Mensajes"],
+]
+
+/** Las tres señales y cuál falla. Desactivada en GHL solo se conoce el pago. */
+function Signals({ usage }: { usage: Usage }) {
+  const readable = usage.trend.length > 0
+  return (
+    <span className="mt-3 flex flex-wrap gap-x-4 gap-y-1 border-t border-border pt-2.5 text-xs">
+      {signalLabel
+        .filter(([key]) => readable || key === "payment")
+        .map(([key, label]) => {
+          const level =
+            // En un zombi fallan las dos, aunque nunca haya mandado un mensaje.
+            usage.status === "zombie" && key !== "payment"
+              ? "critical"
+              : usage.signals?.find((s) => s.key === key)?.level
+          const unknown = key === "payment" && !usage.paymentKnown
+          const Icon = unknown
+            ? MinusIcon
+            : level === "critical"
+              ? CircleAlertIcon
+              : level === "warn"
+                ? TriangleAlertIcon
+                : CheckIcon
+          return (
+            <span
+              key={key}
+              className={cn("flex items-center gap-1", !level && "text-muted-foreground")}
+            >
+              <Icon
+                aria-hidden
+                className={cn(
+                  "size-3.5",
+                  level === "critical" && "text-status-risk",
+                  level === "warn" && "text-status-warn",
+                )}
+              />
+              {label}
+              {unknown && " sin dato"}
+              <span className="sr-only">
+                {unknown ? "" : level === "critical" ? ": grave" : level === "warn" ? ": con alerta" : ": sin alerta"}
+              </span>
+            </span>
+          )
+        })}
+    </span>
   )
 }
 

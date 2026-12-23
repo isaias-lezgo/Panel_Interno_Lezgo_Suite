@@ -188,6 +188,15 @@ export function replacedIn(meta: Stripe.Metadata | null | undefined) {
   return [...out]
 }
 
+/** El corte sale de los items: la suscripción ya no trae `current_period_end`. */
+function endsOn(s: Stripe.Subscription, status: SubscriptionStatus) {
+  if (!isLive(status)) return null
+  if (s.cancel_at) return dayFromEpoch(s.cancel_at)
+  if (!s.cancel_at_period_end) return null
+  const ends = s.items.data.map((i) => i.current_period_end).filter(Boolean)
+  return ends.length > 0 ? dayFromEpoch(Math.max(...ends)) : null
+}
+
 /**
  * Una suscripción de la cartera. `names` trae el nombre de cada producto:
  * los items solo traen su id.
@@ -255,5 +264,6 @@ export function toPortfolio(
     plan: isLive(status) ? lines : [],
     createdAt: dayFromEpoch(s.created),
     canceledAt: s.canceled_at ? dayFromEpoch(s.canceled_at) : null,
+    cancelsAt: endsOn(s, status),
   }
 }

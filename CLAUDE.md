@@ -391,15 +391,29 @@ que toma `syncUsage()` (`src/lib/clients/usage-sync.ts`): a las 4:30 am la
 programación `uso-de-cuentas` de Vercel, por `/api/clientes/uso/cron`, o el
 botón "Actualizar uso". Leer la cartera entera tarda cerca de un minuto; por
 eso nunca se lee en vivo. Solo lee de GHL, con la app OAuth. Se guarda la
-lectura cruda y el estado se deduce al mostrar en `src/lib/clients/usage.ts`,
-en este orden: Sin acceso; En arranque (ganado hace menos de 45 días, esté o no
-en implementación: la etapa de GHL solo cambia el texto, para que una olvidada
-ahí no esconda a quien se apaga; no se juzga, pero sus señales se dicen); Zombi (30 días sin leads ni
-mensajes); En riesgo (menos de 10 leads en 30 días, o 7 días sin mensajes si
-antes los había); En declive (leads −30% contra los 30 días previos, o −50% en
-la semana contra el promedio de las 4 anteriores); Muy activa (15 leads al día
-y el equipo escribió en los últimos 2 días); Estable. Verificado contra la API
-el 21 de diciembre de 2026:
+lectura cruda y el estado se deduce al mostrar en `src/lib/clients/usage.ts`
+de tres señales por subcuenta —pagos, leads y mensajes—, cada una sin alerta,
+con alerta (`warn`) o grave (`critical`):
+- **Pagos** (`payment.ts`, de las suscripciones enlazadas; una que nombra
+  `subcuenta_id` solo habla de esa): grave si está vencido o si todo lo que se
+  cobra tiene fecha de fin; alerta si está en pausa o no queda ninguna vigente.
+  Sin suscripción enlazada no se sabe, y no alerta.
+- **Leads**: grave con menos de 10 en 30 días; alerta con −30% contra los 30
+  previos o −50% en la semana contra el promedio de las 4 anteriores.
+- **Mensajes**: grave con 7 días de silencio si antes los había; alerta con −40%
+  contra los 30 previos (base de 200). Cuentan también los automáticos: una
+  campaña masiva puede fabricar una caída al mes siguiente.
+
+Una grave o dos alertas es "En riesgo"; una alerta, "Con alerta" (`declining`);
+30 días sin leads ni mensajes, "Zombi". Los primeros 45 días, esté o no en
+implementación, se juzgan metas y no caídas: conversar al día 14 y leads
+constantes al día 30; si falla una, "Arranque atorado" (`stalled`, en Vigila).
+Un pago grave manda siempre, incluso en una subcuenta desactivada en GHL: suele
+ser la causa y todavía se puede salvar. Sin alertas es "Muy activa" (15 leads al
+día y el equipo escribió en los últimos 2 días) o "Estable". Por qué estas
+señales: de 48 bajas de 12 meses en Stripe, 13 fueron por pago fallido y 39
+tenían 3 facturas o menos (22 de diciembre de 2026). Verificado contra la API el
+21 de diciembre de 2026:
 - Un lead es un contacto creado; `total` de `POST /contacts/search` con
   `dateAdded` y `range` da el conteo exacto. Una importación infla un día
   (1,634 contactos en uno) y fabrica una caída al mes siguiente: `findImports`
@@ -412,7 +426,7 @@ el 21 de diciembre de 2026:
 - Un fallo pasajero no guarda foto: queda la anterior.
 
 La pestaña abre en un tablero por urgencia (`usage-board.tsx`): Actúa ya (zombi
-y en riesgo), Vigila (en declive) y Sanas, con la curva de leads de 60 días; En
+y en riesgo), Vigila (con alerta y arranque atorado) y Sanas, con la curva de leads de 60 días; En
 arranque, Sin acceso y "Ya no son clientes" (sin oportunidad ganada) van
 plegados abajo. Nada se arrastra: el estado lo dan los datos. Cada curva va en
 su propia escala y sin importaciones. `?vista=tabla` abre la tabla.
