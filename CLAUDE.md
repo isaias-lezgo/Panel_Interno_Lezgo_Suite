@@ -302,9 +302,9 @@ pegarlo en Claude (`prompt-button.tsx`): `prompt` guarda solo qué se necesita y
 `src/lib/pendings/prompt.ts` le pone los datos y las reglas (pedir visto bueno,
 ofrecer cerrarlo). Sin nada guardado el botón dice "Generar" y sale con una
 petición general. Lo guardan el tablero de Claude, por `sync_board_pendings`, y
-`create_pending`/`update_pending` del MCP. Marcar hecho no borra: el renglón se tacha y baja al pie de su
-columna, y la casilla "Ocultar hechos", marcada por defecto, los esconde. No
-se editan: se borran y se vuelven a escribir. El reparto corre en el
+`create_pending`/`update_pending` del MCP. Marcar hecho no borra: el renglón se
+tacha y baja al pie de su columna, y la casilla "Ocultar hechos", marcada por
+defecto, los esconde. No se editan: se borran y se vuelven a escribir. El reparto corre en el
 navegador, para que marcar o mover uno se vea al instante; el nombre de la
 subcuenta se resuelve en vivo contra GHL y cae al que se guardó al escribirlo.
 Las columnas se acomodan sin huecos con `use-masonry.ts`, que mide alturas y
@@ -336,6 +336,18 @@ entran en "Esta semana"; "Claude te espera" no se pasa. Los dos lados se pueden 
 para que quien llama lo escriba en el tablero. Borrar uno de esos en el panel
 lo esconde (`deleted`) en vez de quitar la fila, o la siguiente sincronización
 lo crearía de nuevo.
+
+**Tarea del tablero de pendientes.** De lunes a viernes a las 4:00 am (GMT-6)
+una tarea en la nube de Claude, "Panel de pendientes de Operaciones", pone al
+día el tablero y el panel. Su instrucción vive en la tarea, no en este repo.
+Lee `list_pendings`, manda a `sync_board_pendings` solo las diferencias y
+escribe en el tablero lo que vuelve en `updateBoard`; después revisa los
+mensajes nuevos, las notas de Meet y la agenda, y sincroniza lo que cambió. Los
+pendientes escritos a mano en el panel no los cierra, mueve ni edita: a los que
+dicen con claridad qué hacer y no tienen prompt (`hasPrompt`) les guarda uno con
+`update_pending`. El tablero también sincroniza al abrirse. Los dos dependen del
+nombre del conector, `Panel-interno-lezgo-suite MCP`, y de los campos de esas
+tres herramientas: si cambias algo ahí, ajusta el tablero y la tarea.
 
 **Facturación.** La vista es la cobranza de un mes (`?mes=YYYY-MM`,
 en GMT-6), armada en `src/lib/stripe/cobranza.ts`: seis cifras (cobrado,
