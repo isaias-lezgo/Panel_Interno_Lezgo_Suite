@@ -14,7 +14,7 @@ Resuelve cinco cosas:
    subcuentas de GoHighLevel corresponde.
 2. **Implementaciones** — cada snapshot, automatización, integración, migración
    y capacitación que estamos construyendo, con su etapa y sus bloqueos.
-3. **Pendientes** — lo que falta por hacer en cada subcuenta, en una frase.
+3. **Pendientes** — lo que falta por hacer y para cuándo, en una frase.
 4. **Facturación** — lo cobrado, lo pendiente y lo vencido. La moneda base
    sigue a la fuente: con Stripe suma en MXN; sin él, en USD.
 5. **Copiloto de IA** — un agente que consulta la cartera y **crea, lee,
@@ -61,7 +61,7 @@ src/
       page.tsx          Tablero de operaciones
       clientes/         Lista y ficha de cliente
       implementaciones/ Tablero por etapa
-      pendientes/       Lista rápida agrupada por subcuenta
+      pendientes/       Tablero: para hoy, esta semana, esperando
       facturacion/      Cobros y facturas
       copiloto/         Chat con el agente
       lezgo-ia/         Vista previa del producto de IA
@@ -79,7 +79,7 @@ src/
     repository.ts       ÚNICA superficie de lectura de datos
     clients/            Agrupación por contacto, auto-enlace, sync, cuenta y uso
     implementations/    Plantilla de checklist y semáforo de entrega
-    pendings/group.ts   Agrupa los pendientes por subcuenta
+    pendings/columns.ts Reparte los pendientes en columnas
     ghl/client.ts       Cliente tipado de la API v2 de GoHighLevel
     ghl/lezgo-suite.ts  Cliente con el token de la subcuenta Lezgo Suite
     stripe/             Cliente, cartera, mapeo de facturas, totales y series
@@ -280,43 +280,40 @@ entre sus hermanos. La fecha máxima (`due_at`) es opcional; su semáforo
 o vencida en rojo, ≤ 7 en amarillo, más en verde, sin fecha en azul.
 
 **Pendientes.** Lo ligero al lado de las implementaciones: una frase y, si
-viene al caso, la subcuenta de la que es (`pendings`). Sin fecha, sin
-checklist — lo que necesita eso es una implementación. La única prioridad
-es "no urgente" (`not_urgent`), que se pone y se quita desde el reloj del
-renglón: lo marcado baja al pie de los abiertos de su grupo, en gris y con
-su etiqueta. Cada
-pendiente es de una persona (`owner`): Juan Carlos, Isaías Rios o Ivan
-Salazar, fijos en `src/lib/pendings/owners.ts`. La vista tiene la forma del
-tablero "Pendientes de Operaciones" de Claude: caja de alta, un mosaico por
-persona más "No urgente", la carga por cuenta, píldoras para filtrar y
-columnas. **Todo** es una columna por persona y una con lo no urgente de todos
-(`team-board.tsx`, reparto en `src/lib/pendings/columns.ts`), de lo más nuevo a
-lo más viejo. **Una persona** es una columna por subcuenta
-(`person-board.tsx`), y ahí se ordena, se colapsa y se agrega dentro del grupo.
-El filtro se recuerda en la cookie `pendientes_tab` (`todo:isaias` o `isaias`,
-`src/lib/pendings/view.ts`), que lee el servidor para no parpadear; la persona
-de esa cookie es la que propone la caja de alta en "Todo". La caja recuerda la
-subcuenta entre un pendiente y el siguiente. Marcar hecho no borra: el renglón
-se tacha y baja al pie de su columna, y la casilla "Ocultar hechos", marcada
-por defecto, los esconde. No se editan: se borran y se vuelven a escribir. Los
-grupos se arrastran desde el asa de su encabezado (también con teclado:
-espacio, flechas, espacio); cada persona guarda su orden en
-`pending_group_order`, las subcuentas sin lugar van después por nombre y
-"Sin subcuenta" siempre al final. Las columnas se acomodan sin huecos con
-`use-masonry.ts`, que mide alturas y no cambia el orden del DOM. Qué está
-colapsado es de cada navegador y vive en la cookie `pendientes_colapsados`
-(`src/lib/pendings/collapsed.ts`), no en Neon; escribir en un grupo colapsado
-lo abre. La agrupación vive en `src/lib/pendings/group.ts` y corre en el
-navegador, para que marcar uno lo reordene al instante; el nombre del grupo se
-resuelve en vivo contra GHL y cae al que se guardó al escribirlo. Escribe solo a
-Neon: un pendiente no existe en GoHighLevel.
+viene al caso, la subcuenta de la que es (`pendings`). Sin fecha ni
+checklist — lo que necesita eso es una implementación. Cada pendiente es de
+una persona (`owner`): Juan Carlos, Isaías Rios o Ivan Salazar, fijos en
+`src/lib/pendings/owners.ts`, y tiene un cuándo (`bucket`,
+`src/lib/pendings/buckets.ts`): para hoy, esta semana —donde cae lo que nadie
+clasificó— o esperando respuesta. Son los mismos grupos del tablero
+"Pendientes de Operaciones" de Claude, y la vista tiene su forma: caja de
+alta, un mosaico por columna, la carga por cuenta, píldoras para filtrar y
+columnas (`board.tsx`, reparto en `src/lib/pendings/columns.ts`). **Una
+persona** son sus tres columnas. **Todo** son esas tres con lo de Isaías y una
+columna por cada quien más, con lo de hoy primero. Dentro de cada una, de lo
+más nuevo a lo más viejo. Un pendiente se cambia de columna desde el menú de
+su renglón. El filtro se recuerda en la cookie `pendientes_tab` (`todo:isaias`
+o `isaias`, `src/lib/pendings/view.ts`), que lee el servidor para no
+parpadear; la persona de esa cookie es la que propone la caja de alta en
+"Todo". La caja recuerda la subcuenta y el cuándo entre un pendiente y el
+siguiente. Marcar hecho no borra: el renglón se tacha y baja al pie de su
+columna, y la casilla "Ocultar hechos", marcada por defecto, los esconde. No
+se editan: se borran y se vuelven a escribir. El reparto corre en el
+navegador, para que marcar o mover uno se vea al instante; el nombre de la
+subcuenta se resuelve en vivo contra GHL y cae al que se guardó al escribirlo.
+Las columnas se acomodan sin huecos con `use-masonry.ts`, que mide alturas y
+no cambia el orden del DOM. Escribe solo a Neon: un pendiente no existe en
+GoHighLevel. Hasta el 22 de diciembre de 2026 las columnas eran subcuentas que
+se arrastraban y había un "no urgente": la tabla `pending_group_order` y la
+columna `not_urgent` salieron del esquema pero siguen en Neon, y el siguiente
+`pnpm db:push` ofrecerá borrarlas.
 
 **MCP del panel** (`/api/mcp`, `src/lib/mcp/`). Lo que Claude usa desde
 claude.ai, Cowork o Claude Code, con `Authorization: Bearer $PANEL_MCP_TOKEN`.
 Lee (`reads.ts`): resumen de la agencia, cartera y ficha de cliente, uso de las
 cuentas, implementaciones con su checklist y sus notas, cobranza de un mes,
 serie de ingresos, subcuentas y pendientes. Escribe (`writes.ts`), solo a Neon y
-sin borrar nada: crear, cerrar, reabrir o aplazar un pendiente; cambiar la
+sin borrar nada: crear, cerrar, reabrir o mover un pendiente; cambiar la
 etapa o la fecha de una implementación, marcar o agregar puntos del checklist y
 dejar una nota de texto. Esas escrituras viven en `src/lib/pendings/write.ts` y
 `src/lib/implementations/write.ts`, que también usan las Server Actions: ahí
@@ -326,10 +323,10 @@ cobra o manda mensajes, no va aquí**: por MCP no hay aprobación del panel.
 No manda mensajes a clientes: eso va por el conector
 de Lezgo Suite, con aprobación. `sync_board_pendings` pasa al panel el tablero
 "Pendientes de Operaciones" de Claude: cada uno vive en `pendings` como
-`tb_<id>`. "Esperando respuesta" cae en Isaías como no urgente y "Claude te
-espera" no se pasa. Los dos lados se pueden marcar: `pendings.board` guarda lo
+`tb_<id>`, en la misma columna que allá. Los de JC e Iván no traen cuándo y
+entran en "Esta semana"; "Claude te espera" no se pasa. Los dos lados se pueden marcar: `pendings.board` guarda lo
 último que dijo el tablero y manda quien cambió desde entonces
-(`src/lib/pendings/board.ts`); lo cambiado en el panel vuelve en `updateBoard`
+(`src/lib/pendings/board.ts`); lo cerrado o reabierto en el panel (no lo movido) vuelve en `updateBoard`
 para que quien llama lo escriba en el tablero. Borrar uno de esos en el panel
 lo esconde (`deleted`) en vez de quitar la fila, o la siguiente sincronización
 lo crearía de nuevo.

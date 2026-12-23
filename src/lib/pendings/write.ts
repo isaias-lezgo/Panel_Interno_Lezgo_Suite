@@ -3,6 +3,11 @@ import "server-only"
 import { eq } from "drizzle-orm"
 
 import { db, schema } from "@/db"
+import {
+  DEFAULT_BUCKET,
+  isPendingBucket,
+  type PendingBucket,
+} from "@/lib/pendings/buckets"
 import { isPendingOwner, type PendingOwner } from "@/lib/pendings/owners"
 import { listLocationOptions } from "@/lib/repository"
 
@@ -13,12 +18,16 @@ import { listLocationOptions } from "@/lib/repository"
 
 export const NO_DB = "Sin base de datos: los pendientes no se guardan en modo demo."
 
+const NO_BUCKET = "Un pendiente es para hoy, esta semana o esperando respuesta."
+
 export const PENDING_MAX = 280
 
 export type NewPending = {
   body: string
   owner: PendingOwner
   locationId: string | null
+  /** Cuándo toca; sin él, esta semana. */
+  bucket?: PendingBucket
 }
 
 /**
@@ -33,6 +42,9 @@ export async function createPending(
   if (!isPendingOwner(input.owner)) {
     return { ok: false, error: "Esa persona no está en el equipo." }
   }
+
+  const bucket = input.bucket ?? DEFAULT_BUCKET
+  if (!isPendingBucket(bucket)) return { ok: false, error: NO_BUCKET }
 
   const body = input.body.trim().replace(/\s+/g, " ")
   if (!body) return { ok: false, error: "Escribe el pendiente." }
@@ -56,21 +68,25 @@ export async function createPending(
     id,
     body,
     owner: input.owner,
+    bucket,
     ghlLocationId,
     ghlLocationName,
   })
   return { ok: true, id }
 }
 
-/** Marca hecho o reabre, y pone o quita "no urgente". Lo que no llega no cambia. */
+/** Marca hecho o reabre, y cambia cuándo toca. Lo que no llega no cambia. */
 export async function updatePending(
   id: string,
-  change: { done?: boolean; notUrgent?: boolean },
+  change: { done?: boolean; bucket?: PendingBucket },
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   if (!db) return { ok: false, error: NO_DB }
-  const { done, notUrgent } = change
-  if (done === undefined && notUrgent === undefined) {
+  const { done, bucket } = change
+  if (done === undefined && bucket === undefined) {
     return { ok: false, error: "No hay nada que cambiar." }
+  }
+  if (bucket !== undefined && !isPendingBucket(bucket)) {
+    return { ok: false, error: NO_BUCKET }
   }
   const table = schema.pendings
   const [current] = await db.select().from(table).where(eq(table.id, id))
@@ -84,7 +100,7 @@ export async function updatePending(
       ...(done === undefined
         ? {}
         : { done, doneAt: done ? (current.doneAt ?? new Date().toISOString()) : null }),
-      ...(notUrgent === undefined ? {} : { notUrgent }),
+      ...(bucket === undefined ? {} : { bucket }),
     })
     .where(eq(table.id, id))
   return { ok: true }

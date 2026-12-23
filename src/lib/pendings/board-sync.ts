@@ -10,6 +10,7 @@ import {
   mergeBoard,
   type BoardItem,
 } from "@/lib/pendings/board"
+import { DEFAULT_BUCKET } from "@/lib/pendings/buckets"
 import { listClients, listLocationLinks, listLocationOptions } from "@/lib/repository"
 
 /** Subcuentas con los nombres por los que el tablero las puede llamar. */
@@ -67,8 +68,10 @@ export async function syncBoardPendings(items: BoardItem[]) {
       skipped += 1
       continue
     }
-    const said = { done: item.done, notUrgent: place.notUrgent }
-    const result = row?.board ? mergeBoard(said, { ...row, board: row.board }) : said
+    const said = { done: item.done, bucket: place.bucket }
+    const result = row?.board
+      ? mergeBoard(said, { ...row, board: row.board })
+      : { done: said.done, bucket: said.bucket ?? DEFAULT_BUCKET }
     if (result.done !== item.done) updateBoard.push({ id: item.id, done: result.done })
 
     const found = matchLocation(item.client, locations)
@@ -93,7 +96,7 @@ export async function syncBoardPendings(items: BoardItem[]) {
       ghlLocationName: location?.name ?? null,
       done: result.done,
       doneAt: result.done ? (row?.doneAt ?? now) : null,
-      notUrgent: result.notUrgent,
+      bucket: result.bucket,
       createdAt: row?.createdAt ?? item.createdAt ?? now,
       board: { ...said, ...(row?.board?.deleted ? { deleted: true } : {}) },
     })
@@ -112,7 +115,7 @@ export async function syncBoardPendings(items: BoardItem[]) {
           ghlLocationName: sql`excluded.ghl_location_name`,
           done: sql`excluded.done`,
           doneAt: sql`excluded.done_at`,
-          notUrgent: sql`excluded.not_urgent`,
+          bucket: sql`excluded.bucket`,
           board: sql`excluded.board`,
         },
       })

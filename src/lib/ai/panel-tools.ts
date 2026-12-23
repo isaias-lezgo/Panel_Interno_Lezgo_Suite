@@ -5,6 +5,7 @@ import { z } from "zod"
 
 import { iaRoleOf, settingGroups, type SettingValues } from "@/data/lezgo-ia"
 import { daysUntil, dueStatus } from "@/lib/implementations/due"
+import { bucketName } from "@/lib/pendings/buckets"
 import { groupPendings } from "@/lib/pendings/group"
 import {
   ownerName,
@@ -452,7 +453,7 @@ export const panelTools = {
 
   listPendings: tool({
     description:
-      "Quick to-dos grouped by GHL sub-account (oldest open first, those flagged notUrgent after the rest). A pending is one sentence, belongs to one team member (Juan Carlos, Isaías Rios or Ivan Salazar) and is optionally tied to a sub-account; no date, and the only priority is the notUrgent flag (it can wait).",
+      "Quick to-dos grouped by GHL sub-account (today first, then this week, then waiting on the client; oldest first within each). A pending is one sentence, belongs to one team member (Juan Carlos, Isaías Rios or Ivan Salazar) and is optionally tied to a sub-account; no date, only when it is due: Para hoy, Esta semana or Esperando respuesta.",
     inputSchema: z.object({
       owner: z
         .enum(PENDING_OWNERS.map((o) => o.id) as [PendingOwner, ...PendingOwner[]])
@@ -483,6 +484,7 @@ export const panelTools = {
           open: g.open.map((p) => ({
             body: p.body,
             owner: ownerName(p.owner),
+            when: bucketName(p.bucket),
             createdAt: p.createdAt,
           })),
           done: includeDone

@@ -1,4 +1,5 @@
 import { nameVariants, normalizeName } from "@/lib/clients/match"
+import type { PendingBucket } from "@/lib/pendings/buckets"
 import type { PendingOwner } from "@/lib/pendings/owners"
 
 /**
@@ -13,7 +14,11 @@ import type { PendingOwner } from "@/lib/pendings/owners"
 
 export type BoardState = {
   done: boolean
-  notUrgent: boolean
+  /**
+   * `null` si el tablero no dice cuándo (lo de JC e Iván). Falta en las filas
+   * sincronizadas antes del 22 de diciembre de 2026.
+   */
+  bucket?: PendingBucket | null
   /** Se borró en el panel: la fila queda, escondida, para que no regrese. */
   deleted?: boolean
 }
@@ -38,35 +43,31 @@ export const boardRowId = (id: string) => `tb_${id}`
  */
 export function boardPlace(
   group: BoardGroup,
-): { owner: PendingOwner; notUrgent: boolean } | null {
+): { owner: PendingOwner; bucket: PendingBucket | null } | null {
   switch (group) {
     case "hoy":
     case "semana":
-      return { owner: "isaias", notUrgent: false }
     case "espera":
-      return { owner: "isaias", notUrgent: true }
+      return { owner: "isaias", bucket: group }
     case "jc":
-      return { owner: "juan-carlos", notUrgent: false }
+      return { owner: "juan-carlos", bucket: null }
     case "ivan":
-      return { owner: "ivan", notUrgent: false }
+      return { owner: "ivan", bucket: null }
     case "claude":
       return null
   }
 }
 
-/** Mezcla de un campo: manda el tablero solo si cambió desde la última vez. */
-function merge(board: boolean, last: boolean, panel: boolean) {
-  return board !== last ? board : panel
-}
-
+/** Cada campo por separado: manda el tablero solo si cambió desde la última vez. */
 export function mergeBoard(
-  item: { done: boolean; notUrgent: boolean },
-  row: { done: boolean; notUrgent: boolean; board: BoardState },
-) {
-  if (row.board.deleted) return { done: true, notUrgent: row.notUrgent }
+  item: { done: boolean; bucket: PendingBucket | null },
+  row: { done: boolean; bucket: PendingBucket; board: BoardState },
+): { done: boolean; bucket: PendingBucket } {
+  if (row.board.deleted) return { done: true, bucket: row.bucket }
   return {
-    done: merge(item.done, row.board.done, row.done),
-    notUrgent: merge(item.notUrgent, row.board.notUrgent, row.notUrgent),
+    done: item.done !== row.board.done ? item.done : row.done,
+    bucket:
+      item.bucket && item.bucket !== row.board.bucket ? item.bucket : row.bucket,
   }
 }
 

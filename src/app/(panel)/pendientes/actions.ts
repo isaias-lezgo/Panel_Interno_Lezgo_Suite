@@ -4,7 +4,7 @@ import { refresh } from "next/cache"
 import { and, eq, isNotNull, sql } from "drizzle-orm"
 
 import { db, schema } from "@/db"
-import { isPendingOwner, type PendingOwner } from "@/lib/pendings/owners"
+import type { PendingBucket } from "@/lib/pendings/buckets"
 import * as write from "@/lib/pendings/write"
 
 type Done = { ok: true } | { ok: false; error: string }
@@ -25,21 +25,17 @@ export async function createPending(input: write.NewPending): Promise<Done> {
   return painted(await write.createPending(input))
 }
 
-/** Marcar hecho no borra: el renglón se tacha y baja al pie de su grupo. */
+/** Marcar hecho no borra: el renglón se tacha y baja al pie de su columna. */
 export async function togglePending(id: string, done: boolean): Promise<Done> {
   return painted(await write.updatePending(id, { done: done === true }))
 }
 
-/**
- * "No urgente" no es una prioridad: es decir que puede esperar. El renglón
- * baja al pie de los abiertos de su grupo y se queda ahí hasta que alguien
- * lo regrese.
- */
-export async function setPendingNotUrgent(
+/** Pasa un pendiente a otra columna: para hoy, esta semana o esperando respuesta. */
+export async function movePending(
   id: string,
-  notUrgent: boolean,
+  bucket: PendingBucket,
 ): Promise<Done> {
-  return painted(await write.updatePending(id, { notUrgent: notUrgent === true }))
+  return painted(await write.updatePending(id, { bucket }))
 }
 
 /** Los pendientes no se editan: se borran y se vuelven a escribir. */
@@ -60,43 +56,6 @@ export async function deletePending(id: string): Promise<Done> {
     ? [kept]
     : await db.delete(table).where(eq(table.id, id)).returning({ id: table.id })
   if (!row) return { ok: false, error: "Ese pendiente ya no existe." }
-  refresh()
-  return { ok: true }
-}
-
-/**
- * Guarda el orden de los grupos de una pestaña tal como quedó al arrastrar.
- * Llega completo, así que se reescribe entero: borrar e insertar en un solo
- * lote no deja la pestaña a medias.
- */
-export async function reorderPendingGroups(
-  owner: PendingOwner,
-  locationIds: string[],
-): Promise<Done> {
-  if (!db) return { ok: false, error: NO_DB }
-  if (!isPendingOwner(owner)) {
-    return { ok: false, error: "Esa persona no está en el equipo." }
-  }
-  if (
-    new Set(locationIds).size !== locationIds.length ||
-    locationIds.some((id) => typeof id !== "string" || !id)
-  ) {
-    return { ok: false, error: "El orden llegó mal. Vuelve a intentarlo." }
-  }
-
-  const order = schema.pendingGroupOrder
-  const clear = db.delete(order).where(eq(order.owner, owner))
-  if (locationIds.length === 0) {
-    await clear
-  } else {
-    await db.batch([
-      clear,
-      db.insert(order).values(
-        locationIds.map((ghlLocationId, position) => ({ owner, ghlLocationId, position })),
-      ),
-    ])
-  }
-
   refresh()
   return { ok: true }
 }

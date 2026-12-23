@@ -10,7 +10,7 @@ const pending = (p: Partial<Pending> & { id: string }): Pending => ({
   ghlLocationId: null,
   ghlLocationName: null,
   done: false,
-  notUrgent: false,
+  bucket: "semana",
   doneAt: null,
   createdAt: "2026-12-20T18:00:00.000Z",
   ...p,
@@ -19,43 +19,53 @@ const pending = (p: Partial<Pending> & { id: string }): Pending => ({
 const ids = (rows: Pending[]) => rows.map((p) => p.id)
 
 describe("boardColumns", () => {
-  it("una columna por persona, aunque esté vacía, y No urgente al final", () => {
-    expect(boardColumns([]).map((c) => c.id)).toEqual([
+  it("Todo tiene la forma del tablero de Claude, aunque esté vacío", () => {
+    expect(boardColumns([], null).map((c) => c.id)).toEqual([
+      "hoy",
+      "semana",
+      "espera",
       "juan-carlos",
-      "isaias",
       "ivan",
-      "no-urgente",
     ])
   })
 
-  it("lo no urgente de todos sale de la columna de cada quien", () => {
-    const [jc, isaias, , waiting] = boardColumns([
-      pending({ id: "a" }),
-      pending({ id: "b", notUrgent: true }),
-      pending({ id: "c", owner: "juan-carlos", notUrgent: true }),
-    ])
-    expect(ids(isaias.open)).toEqual(["a"])
-    expect(jc.open).toEqual([])
-    expect(ids(waiting.open).sort()).toEqual(["b", "c"])
+  it("en Todo, cuándo toca es lo de Isaías; lo demás va con su persona", () => {
+    const [hoy, semana, espera, jc] = boardColumns(
+      [
+        pending({ id: "a", bucket: "hoy" }),
+        pending({ id: "b", bucket: "espera" }),
+        pending({ id: "c", owner: "juan-carlos" }),
+        pending({ id: "d", owner: "juan-carlos", bucket: "hoy", createdAt: "2026-12-01T18:00:00.000Z" }),
+      ],
+      null,
+    )
+    expect(ids(hoy.open)).toEqual(["a"])
+    expect(semana.open).toEqual([])
+    expect(ids(espera.open)).toEqual(["b"])
+    // Lo de hoy va primero aunque sea más viejo.
+    expect(ids(jc.open)).toEqual(["d", "c"])
   })
 
-  it("lo hecho vuelve a su persona aunque fuera no urgente", () => {
-    const columns = boardColumns([
-      pending({ id: "a", owner: "ivan", done: true, notUrgent: true }),
-    ])
-    expect(ids(columns[2].done)).toEqual(["a"])
-    expect(columns[3]).toMatchObject({ open: [], done: [] })
+  it("una persona ve solo lo suyo, en tres columnas", () => {
+    const columns = boardColumns(
+      [pending({ id: "a", bucket: "hoy" }), pending({ id: "b", owner: "ivan", bucket: "hoy" })],
+      "ivan",
+    )
+    expect(columns.map((c) => ids(c.open))).toEqual([["b"], [], []])
   })
 
-  it("lo más nuevo y lo último hecho van arriba", () => {
-    const [, isaias] = boardColumns([
-      pending({ id: "viejo", createdAt: "2026-12-01T18:00:00.000Z" }),
-      pending({ id: "nuevo", createdAt: "2026-12-21T18:00:00.000Z" }),
-      pending({ id: "antes", done: true, doneAt: "2026-12-10T18:00:00.000Z" }),
-      pending({ id: "después", done: true, doneAt: "2026-12-11T18:00:00.000Z" }),
-    ])
-    expect(ids(isaias.open)).toEqual(["nuevo", "viejo"])
-    expect(ids(isaias.done)).toEqual(["después", "antes"])
+  it("lo más nuevo y lo último hecho van arriba, cada uno en su columna", () => {
+    const [, semana] = boardColumns(
+      [
+        pending({ id: "viejo", createdAt: "2026-12-01T18:00:00.000Z" }),
+        pending({ id: "nuevo", createdAt: "2026-12-21T18:00:00.000Z" }),
+        pending({ id: "antes", done: true, doneAt: "2026-12-10T18:00:00.000Z" }),
+        pending({ id: "después", done: true, doneAt: "2026-12-11T18:00:00.000Z" }),
+      ],
+      "isaias",
+    )
+    expect(ids(semana.open)).toEqual(["nuevo", "viejo"])
+    expect(ids(semana.done)).toEqual(["después", "antes"])
   })
 })
 
@@ -64,7 +74,7 @@ describe("accountLoad", () => {
   const rows = [
     pending({ id: "1", ghlLocationId: "a", ghlLocationName: "Acme" }),
     pending({ id: "2", ghlLocationId: "b", ghlLocationName: "Nombre viejo" }),
-    pending({ id: "3", ghlLocationId: "b", notUrgent: true }),
+    pending({ id: "3", ghlLocationId: "b", bucket: "espera" }),
     pending({ id: "4", ghlLocationId: "a", done: true }),
     pending({ id: "5", ghlLocationId: "c", ghlLocationName: "Casa" }),
     pending({ id: "6" }),

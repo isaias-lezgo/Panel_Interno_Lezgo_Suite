@@ -13,6 +13,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import {
+  bucketName,
+  DEFAULT_BUCKET,
+  isPendingBucket,
+  PENDING_BUCKETS,
+  type PendingBucket,
+} from "@/lib/pendings/buckets"
 import { SIN_SUBCUENTA } from "@/lib/pendings/group"
 import {
   isPendingOwner,
@@ -24,7 +31,7 @@ import type { LocationOption } from "@/lib/types"
 
 /**
  * La caja de arriba: sirve para cualquier subcuenta, incluso una que todavía
- * no tiene ningún pendiente. La subcuenta elegida se queda puesta entre un
+ * no tiene ningún pendiente. La subcuenta y el "cuándo" se quedan puestos entre un
  * pendiente y el siguiente: casi siempre se escriben de a varios del mismo.
  * En "Todo" también se elige de quién es; en la vista de una persona es suyo.
  */
@@ -40,16 +47,21 @@ export function NewPending({
   onOwner: ((owner: PendingOwner) => void) | null
   locations: LocationOption[]
   locationsError: string | null
-  onAdd: (body: string, locationId: string | null, name: string | null) => void
+  onAdd: (
+    body: string,
+    bucket: PendingBucket,
+    location: LocationOption | null,
+  ) => void
 }) {
   const [value, setValue] = useState("")
+  const [bucket, setBucket] = useState<PendingBucket>(DEFAULT_BUCKET)
   const [location, setLocation] = useState<LocationOption | null>(null)
 
   const submit = () => {
     const body = value.trim()
     if (!body) return
     setValue("")
-    onAdd(body, location?.id ?? null, location?.name ?? null)
+    onAdd(body, bucket, location)
   }
 
   return (
@@ -94,6 +106,26 @@ export function NewPending({
           </SelectContent>
         </Select>
       )}
+      <Select
+        value={bucket}
+        onValueChange={(next) => {
+          if (isPendingBucket(next)) setBucket(next)
+        }}
+      >
+        <SelectTrigger
+          aria-label="Cuándo toca"
+          className="px-3.5 data-[size=default]:h-12"
+        >
+          <SelectValue>{(id: PendingBucket) => bucketName(id)}</SelectValue>
+        </SelectTrigger>
+        <SelectContent>
+          {PENDING_BUCKETS.map((b) => (
+            <SelectItem key={b.id} value={b.id}>
+              {b.name}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
       <LinkPicker
         options={[
           { value: "", label: SIN_SUBCUENTA },

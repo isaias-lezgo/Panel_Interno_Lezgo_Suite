@@ -1,7 +1,7 @@
 import "server-only"
 
 import { unstable_cache, updateTag } from "next/cache"
-import { and, asc, desc, eq, gte, inArray, max, ne } from "drizzle-orm"
+import { and, desc, eq, gte, inArray, max, ne } from "drizzle-orm"
 
 import * as demo from "@/data/demo"
 import { db, schema } from "@/db"
@@ -254,8 +254,8 @@ function orderChecklist(items: ChecklistItem[]) {
 /* ------------------------------------------------------- pendientes */
 
 /**
- * Los pendientes en crudo. Agruparlos es cosa de `groupPendings`, que corre
- * en el navegador para que marcar y agregar reordenen la lista al instante.
+ * Los pendientes en crudo. Repartirlos en columnas es cosa de `boardColumns`,
+ * que corre en el navegador para que marcar y agregar los mueva al instante.
  */
 export async function listPendings(): Promise<Pending[]> {
   if (!db) return demo.pendings
@@ -263,21 +263,6 @@ export async function listPendings(): Promise<Pending[]> {
   // Uno del tablero que se borró en el panel deja su fila para que la
   // siguiente sincronización no lo vuelva a crear.
   return rows.filter((r) => !r.board?.deleted) as Pending[]
-}
-
-/**
- * El orden de los grupos de cada persona: ids de subcuenta por pestaña. En
- * modo demo no hay orden guardado y los grupos van por nombre.
- */
-export async function listPendingGroupOrder(): Promise<Record<string, string[]>> {
-  if (!db) return {}
-  const rows = await db
-    .select()
-    .from(schema.pendingGroupOrder)
-    .orderBy(asc(schema.pendingGroupOrder.position))
-  const order: Record<string, string[]> = {}
-  for (const row of rows) (order[row.owner] ??= []).push(row.ghlLocationId)
-  return order
 }
 
 /* ------------------------------------------- contactos de Lezgo Suite */

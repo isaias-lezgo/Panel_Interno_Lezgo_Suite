@@ -11,6 +11,7 @@ import {
   updateImplementation,
 } from "@/lib/implementations/write"
 import { answer } from "@/lib/mcp/answer"
+import { BUCKET_IDS } from "@/lib/pendings/buckets"
 import { PENDING_OWNERS, type PendingOwner } from "@/lib/pendings/owners"
 import { createPending, PENDING_MAX, updatePending } from "@/lib/pendings/write"
 
@@ -36,27 +37,31 @@ export function registerWrites(server: McpServer) {
         text: z.string().min(1).max(PENDING_MAX).describe("Una frase que se entienda sola."),
         owner: z.enum(PENDING_OWNERS.map((o) => o.id) as [PendingOwner, ...PendingOwner[]]),
         subaccountId: z.string().optional().describe("De find_subaccounts. Sin él, queda sin subcuenta."),
+        bucket: z
+          .enum(BUCKET_IDS)
+          .optional()
+          .describe("Cuándo toca: hoy, semana (por defecto) o espera (depende del cliente)."),
       }),
       annotations: ADD,
     },
-    ({ text, owner, subaccountId }) =>
-      answer(() => createPending({ body: text, owner, locationId: subaccountId ?? null })),
+    ({ text, owner, subaccountId, bucket }) =>
+      answer(() => createPending({ body: text, owner, locationId: subaccountId ?? null, bucket })),
   )
 
   server.registerTool(
     "update_pending",
     {
-      title: "Cerrar o aplazar pendiente",
+      title: "Cerrar o mover pendiente",
       description:
-        "Marca un pendiente como hecho o lo reabre, y pone o quita \"no urgente\". El id sale de list_pendings. Si vino del tablero de Claude, el cambio llega allá en su siguiente sincronización.",
+        "Marca un pendiente como hecho o lo reabre, y cambia cuándo toca: hoy, semana o espera (depende del cliente). El id sale de list_pendings. Si vino del tablero de Claude, cerrarlo o reabrirlo llega allá en su siguiente sincronización; moverlo no.",
       inputSchema: z.object({
         id: z.string().min(1),
         done: z.boolean().optional(),
-        notUrgent: z.boolean().optional(),
+        bucket: z.enum(BUCKET_IDS).optional(),
       }),
       annotations: SET,
     },
-    ({ id, done, notUrgent }) => answer(() => updatePending(id, { done, notUrgent })),
+    ({ id, done, bucket }) => answer(() => updatePending(id, { done, bucket })),
   )
 
   server.registerTool(

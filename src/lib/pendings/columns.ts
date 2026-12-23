@@ -1,43 +1,68 @@
+import {
+  bucketName,
+  bucketRank,
+  isPendingBucket,
+  PENDING_BUCKETS,
+  type PendingBucket,
+} from "@/lib/pendings/buckets"
 import { closedAt, locationName } from "@/lib/pendings/group"
-import { PENDING_OWNERS, type PendingOwner } from "@/lib/pendings/owners"
+import {
+  DEFAULT_OWNER,
+  ownerName,
+  PENDING_OWNERS,
+  type PendingOwner,
+} from "@/lib/pendings/owners"
 import { daysBetween, mexicoDay } from "@/lib/time"
 import type { Pending } from "@/lib/types"
 
-/** Una columna de "Todo": la de una persona o la de lo que puede esperar. */
+/** Una columna del tablero: un "cuándo" o, en "Todo", una persona. */
 export type BoardColumn = {
-  id: PendingOwner | "no-urgente"
-  /** Lo más nuevo primero. */
+  id: PendingBucket | PendingOwner
+  /** Lo más nuevo primero; en la de una persona, antes lo que más urge. */
   open: Pending[]
   /** El último hecho primero. */
   done: Pending[]
 }
 
+export const columnName = (id: BoardColumn["id"]) =>
+  isPendingBucket(id) ? bucketName(id) : ownerName(id)
+
 const newestFirst = (a: Pending, b: Pending) =>
   b.createdAt.localeCompare(a.createdAt)
 
+const column = (id: BoardColumn["id"], rows: Pending[]): BoardColumn => ({
+  id,
+  open: rows
+    .filter((p) => !p.done)
+    .sort(
+      (a, b) => bucketRank(a.bucket) - bucketRank(b.bucket) || newestFirst(a, b),
+    ),
+  done: rows
+    .filter((p) => p.done)
+    .sort((a, b) => closedAt(b).localeCompare(closedAt(a))),
+})
+
 /**
- * Reparte los pendientes en las columnas de "Todo": una por persona, aunque
- * esté vacía, y al final "No urgente" con lo que puede esperar de todos. Lo
- * hecho ya no espera nada, así que vuelve a la columna de su persona.
+ * Las columnas de una persona son para hoy, esta semana y esperando
+ * respuesta. "Todo" (`owner` en `null`) tiene la forma del tablero de Claude:
+ * esas tres con lo de Isaías y una por cada quien más. Una columna sale
+ * aunque esté vacía.
  */
-export function boardColumns(rows: readonly Pending[]): BoardColumn[] {
-  const people = PENDING_OWNERS.map(({ id }): BoardColumn => {
-    const own = rows.filter((p) => p.owner === id)
-    return {
-      id,
-      open: own.filter((p) => !p.done && !p.notUrgent).sort(newestFirst),
-      done: own
-        .filter((p) => p.done)
-        .sort((a, b) => closedAt(b).localeCompare(closedAt(a))),
-    }
-  })
+export function boardColumns(
+  rows: readonly Pending[],
+  owner: PendingOwner | null,
+): BoardColumn[] {
+  const of = (id: PendingOwner) => rows.filter((p) => p.owner === id)
+  const main = of(owner ?? DEFAULT_OWNER)
+  const buckets = PENDING_BUCKETS.map(({ id }) =>
+    column(id, main.filter((p) => p.bucket === id)),
+  )
+  if (owner) return buckets
   return [
-    ...people,
-    {
-      id: "no-urgente",
-      open: rows.filter((p) => !p.done && p.notUrgent).sort(newestFirst),
-      done: [],
-    },
+    ...buckets,
+    ...PENDING_OWNERS.filter((o) => o.id !== DEFAULT_OWNER).map((o) =>
+      column(o.id, of(o.id)),
+    ),
   ]
 }
 

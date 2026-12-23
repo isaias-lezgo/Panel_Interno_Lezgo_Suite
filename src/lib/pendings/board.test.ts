@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest"
 
 import { boardPlace, matchLocation, mergeBoard } from "./board"
 
-const open = { done: false, notUrgent: false }
-const closed = { done: true, notUrgent: false }
+const open = { done: false, bucket: "semana" as const }
+const closed = { done: true, bucket: "semana" as const }
 
 describe("mergeBoard", () => {
   it("cerrar en el tablero cierra en el panel", () => {
@@ -18,9 +18,18 @@ describe("mergeBoard", () => {
   it("reabrir en el tablero reabre en el panel", () => {
     expect(mergeBoard(open, { ...closed, board: closed }).done).toBe(false)
   })
-  it("el no urgente que se quitó en el panel se respeta", () => {
-    const wait = { done: false, notUrgent: true }
-    expect(mergeBoard(wait, { ...open, board: wait }).notUrgent).toBe(false)
+  it("lo que se movió en el panel se respeta mientras el tablero no cambie", () => {
+    const wait = { done: false, bucket: "espera" as const }
+    expect(mergeBoard(wait, { ...open, board: wait }).bucket).toBe("semana")
+    expect(mergeBoard({ ...wait, bucket: "hoy" }, { ...open, board: wait }).bucket).toBe("hoy")
+  })
+  it("lo de JC e Iván se queda donde lo pusieron en el panel", () => {
+    const team = { done: false, bucket: null }
+    expect(mergeBoard(team, { done: false, bucket: "hoy", board: team }).bucket).toBe("hoy")
+  })
+  it("una fila de antes de las columnas toma la del tablero", () => {
+    const today = { done: false, bucket: "hoy" as const }
+    expect(mergeBoard(today, { ...open, board: { done: false } }).bucket).toBe("hoy")
   })
   it("lo borrado en el panel cuenta como hecho", () => {
     expect(mergeBoard(open, { ...open, board: { ...open, deleted: true } }).done).toBe(true)
@@ -28,8 +37,9 @@ describe("mergeBoard", () => {
 })
 
 describe("boardPlace", () => {
-  it("lo que espera respuesta es de Isaías y no urgente", () => {
-    expect(boardPlace("espera")).toEqual({ owner: "isaias", notUrgent: true })
+  it("cada grupo de Isaías es su columna; el del equipo no dice cuándo", () => {
+    expect(boardPlace("espera")).toEqual({ owner: "isaias", bucket: "espera" })
+    expect(boardPlace("jc")).toEqual({ owner: "juan-carlos", bucket: null })
   })
   it("los chats con Claude no se pasan", () => {
     expect(boardPlace("claude")).toBeNull()

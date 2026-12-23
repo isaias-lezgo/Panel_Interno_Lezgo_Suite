@@ -15,6 +15,7 @@ import { registerReads } from "@/lib/mcp/reads"
 import { registerWrites } from "@/lib/mcp/writes"
 import { BOARD_GROUPS } from "@/lib/pendings/board"
 import { syncBoardPendings } from "@/lib/pendings/board-sync"
+import { bucketName } from "@/lib/pendings/buckets"
 import { groupPendings } from "@/lib/pendings/group"
 import { ownerName, PENDING_OWNERS, type PendingOwner } from "@/lib/pendings/owners"
 import {
@@ -99,7 +100,7 @@ export function registerPanelTools(server: McpServer) {
     {
       title: "Pendientes del panel",
       description:
-        "Los pendientes abiertos del panel, agrupados por subcuenta. fromBoard = viene del tablero de Claude; los demás los escribió el equipo en el panel.",
+        "Los pendientes abiertos del panel, agrupados por subcuenta; when dice si es para hoy, esta semana o espera respuesta. fromBoard = viene del tablero de Claude; los demás los escribió el equipo en el panel.",
       inputSchema: z.object({
         owner: z
           .enum(PENDING_OWNERS.map((o) => o.id) as [PendingOwner, ...PendingOwner[]])
@@ -118,7 +119,7 @@ export function registerPanelTools(server: McpServer) {
             id: p.id,
             text: p.body,
             owner: ownerName(p.owner),
-            notUrgent: p.notUrgent,
+            when: bucketName(p.bucket),
             createdAt: p.createdAt,
             fromBoard: p.id.startsWith("tb_"),
           })),

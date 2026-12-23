@@ -1,30 +1,20 @@
 "use client"
 
 import { useMemo, useOptimistic, useState, useTransition } from "react"
-import { ChevronsDownUpIcon, ChevronsUpDownIcon } from "lucide-react"
 
 import {
   createPending,
   deletePending,
-  reorderPendingGroups,
-  setPendingNotUrgent,
+  movePending,
   togglePending,
 } from "@/app/(panel)/pendientes/actions"
-import { EmptyState } from "@/components/panel/page-header"
+import { Board } from "@/components/pendings/board"
 import type { RowActions } from "@/components/pendings/column"
 import { NewPending } from "@/components/pendings/new-pending"
-import { PersonBoard } from "@/components/pendings/person-board"
 import { LoadPanel, SummaryTiles } from "@/components/pendings/summary"
-import { TeamBoard } from "@/components/pendings/team-board"
-import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
-import {
-  COLLAPSED_COOKIE,
-  collapseKey,
-  serializeCollapsed,
-} from "@/lib/pendings/collapsed"
+import type { PendingBucket } from "@/lib/pendings/buckets"
 import { accountLoad, boardColumns } from "@/lib/pendings/columns"
-import { groupPendings, moveGroup } from "@/lib/pendings/group"
 import {
   OWNER_COOKIE,
   ownerName,
@@ -40,23 +30,23 @@ type Done = { ok: true } | { ok: false; error: string }
 type Edit =
   | { type: "add"; pending: Pending }
   | { type: "toggle"; id: string; done: boolean }
-  | { type: "urgency"; id: string; notUrgent: boolean }
+  | { type: "move"; id: string; bucket: PendingBucket }
   | { type: "delete"; id: string }
 
 /** Un pendiente recién escrito, mientras el servidor confirma. */
 const draft = (
   body: string,
   owner: PendingOwner,
-  locationId: string | null,
-  name: string | null,
+  bucket: PendingBucket,
+  location: LocationOption | null,
 ): Pending => ({
   id: `draft_${crypto.randomUUID()}`,
   body,
   owner,
-  ghlLocationId: locationId,
-  ghlLocationName: name,
+  ghlLocationId: location?.id ?? null,
+  ghlLocationName: location?.name ?? null,
   done: false,
-  notUrgent: false,
+  bucket,
   doneAt: null,
   createdAt: new Date().toISOString(),
 })
@@ -64,9 +54,9 @@ const draft = (
 function apply(current: Pending[], edit: Edit): Pending[] {
   if (edit.type === "add") return [...current, edit.pending]
   if (edit.type === "delete") return current.filter((p) => p.id !== edit.id)
-  if (edit.type === "urgency") {
+  if (edit.type === "move") {
     return current.map((p) =>
-      p.id === edit.id ? { ...p, notUrgent: edit.notUrgent } : p,
+      p.id === edit.id ? { ...p, bucket: edit.bucket } : p,
     )
   }
   return current.map((p) =>
@@ -80,47 +70,30 @@ function apply(current: Pending[], edit: Edit): Pending[] {
   )
 }
 
-type Order = Record<string, string[]>
-
-const reorder = (current: Order, next: { owner: PendingOwner; ids: string[] }) => ({
-  ...current,
-  [next.owner]: next.ids,
-})
-
 /** Un año: el filtro se recuerda hasta que alguien elija otro. */
 const rememberView = (view: PendingView) => {
   document.cookie = `${OWNER_COOKIE}=${serializeView(view)}; path=/; max-age=31536000; samesite=lax`
 }
 
-/** Igual que el filtro: un año, y el servidor la lee para no parpadear. */
-const rememberCollapsed = (keys: Iterable<string>) => {
-  document.cookie = `${COLLAPSED_COOKIE}=${serializeCollapsed(keys)}; path=/; max-age=31536000; samesite=lax`
-}
-
 /**
- * El tablero de pendientes. "Todo" tiene una columna por persona y otra con
- * lo que puede esperar; al elegir a una persona, las columnas son sus
- * subcuentas, y ahí se reordenan, se colapsan y se agrega dentro de cada una.
+ * El tablero de pendientes. Las columnas dicen cuándo toca cada cosa: para
+ * hoy, esta semana o esperando respuesta. "Todo" muestra así lo de Isaías y
+ * agrega una columna por cada quien más; al elegir a una persona, las tres
+ * columnas son las suyas.
  *
- * Se reparte aquí y no en el servidor para que marcar uno lo mueva en el
- * acto, sin esperar el viaje de ida y vuelta. Qué filtro está puesto y qué
- * está colapsado es cosa de este navegador y no se guarda en Neon; el orden
- * de las subcuentas de cada persona, sí.
+ * Se reparte aquí y no en el servidor para que marcar o mover uno se vea en
+ * el acto, sin esperar el viaje de ida y vuelta. Qué filtro está puesto es
+ * cosa de este navegador y no se guarda en Neon.
  */
 export function PendingList({
   pendings,
-  groupOrder,
   initialView,
-  initialCollapsed,
   today,
   locations,
   locationsError,
 }: {
   pendings: Pending[]
-  groupOrder: Order
   initialView: PendingView
-  /** Llaves de `collapseKey` que este navegador dejó cerradas. */
-  initialCollapsed: string[]
   /** Hoy en México, `YYYY-MM-DD`; del servidor, para que los dos digan lo mismo. */
   today: string
   locations: LocationOption[]
@@ -130,9 +103,7 @@ export function PendingList({
   const [error, setError] = useState<string | null>(null)
   const [hideDone, setHideDone] = useState(true)
   const [view, setView] = useState(initialView)
-  const [collapsed, setCollapsed] = useState(() => new Set(initialCollapsed))
   const [all, edit] = useOptimistic(pendings, apply)
-  const [order, setOrder] = useOptimistic(groupOrder, reorder)
   const { owner } = view
 
   const names = useMemo(
@@ -141,30 +112,12 @@ export function PendingList({
   )
   const list = view.all ? all : all.filter((p) => p.owner === owner)
   const done = list.filter((p) => p.done).length
-  const columns = boardColumns(all)
-  const groups = view.all ? [] : groupPendings(list, names, order[owner])
-  const shown = hideDone ? groups.filter((g) => g.open.length > 0) : groups
-  const shownKeys = shown.map((g) => collapseKey(owner, g.locationId))
-  const allCollapsed =
-    shownKeys.length > 0 && shownKeys.every((k) => collapsed.has(k))
+  const columns = boardColumns(all, view.all ? null : owner)
 
   const show = (next: PendingView) => {
     setView(next)
     setError(null)
     rememberView(next)
-  }
-
-  /**
-   * Cambia qué está colapsado y lo recuerda. De paso suelta las llaves de
-   * grupos que ya no existen, para que la cookie no crezca sin fin.
-   */
-  const collapse = (change: (next: Set<string>) => void) => {
-    const next = new Set(collapsed)
-    change(next)
-    const alive = new Set(all.map((p) => collapseKey(p.owner, p.ghlLocationId)))
-    for (const key of next) if (!alive.has(key)) next.delete(key)
-    setCollapsed(next)
-    rememberCollapsed(next)
   }
 
   const run = (optimistic: Edit, fn: () => Promise<Done>) =>
@@ -174,31 +127,20 @@ export function PendingList({
       setError(r.ok ? null : r.error)
     })
 
-  const add = (body: string, locationId: string | null, name: string | null) => {
-    // Lo recién escrito tiene que verse: si su grupo estaba colapsado, se abre.
-    const key = collapseKey(owner, locationId)
-    if (collapsed.has(key)) collapse((next) => next.delete(key))
-    run({ type: "add", pending: draft(body, owner, locationId, name) }, () =>
-      createPending({ body, owner, locationId }),
+  const add = (
+    body: string,
+    bucket: PendingBucket,
+    location: LocationOption | null,
+  ) =>
+    run({ type: "add", pending: draft(body, owner, bucket, location) }, () =>
+      createPending({ body, owner, bucket, locationId: location?.id ?? null }),
     )
-  }
-
-  const move = (moved: string, target: string) => {
-    const ids = moveGroup(groups, moved, target)
-    start(async () => {
-      setOrder({ owner, ids })
-      const r = await reorderPendingGroups(owner, ids)
-      setError(r.ok ? null : r.error)
-    })
-  }
 
   const actions: RowActions = {
     onToggle: (id, value) =>
       run({ type: "toggle", id, done: value }, () => togglePending(id, value)),
-    onNotUrgent: (id, value) =>
-      run({ type: "urgency", id, notUrgent: value }, () =>
-        setPendingNotUrgent(id, value),
-      ),
+    onMove: (id, bucket) =>
+      run({ type: "move", id, bucket }, () => movePending(id, bucket)),
     onDelete: (id) => run({ type: "delete", id }, () => deletePending(id)),
   }
 
@@ -252,80 +194,24 @@ export function PendingList({
         <p className="num text-xs text-muted-foreground">
           {done} de {list.length} {list.length === 1 ? "hecho" : "hechos"}
         </p>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 sm:ml-auto">
-          {!view.all && (
-            <Button
-              size="sm"
-              variant="ghost"
-              className="text-muted-foreground"
-              disabled={shownKeys.length === 0}
-              onClick={() =>
-                collapse((next) => {
-                  for (const key of shownKeys) {
-                    if (allCollapsed) next.delete(key)
-                    else next.add(key)
-                  }
-                })
-              }
-            >
-              {allCollapsed ? (
-                <ChevronsUpDownIcon aria-hidden />
-              ) : (
-                <ChevronsDownUpIcon aria-hidden />
-              )}
-              {allCollapsed ? "Expandir todo" : "Colapsar todo"}
-            </Button>
-          )}
-          <label className="flex cursor-pointer items-center gap-2 py-1 text-sm text-muted-foreground">
-            <Checkbox
-              checked={hideDone}
-              onCheckedChange={(value) => setHideDone(value === true)}
-            />
-            Ocultar hechos
-          </label>
-        </div>
+        <label className="flex cursor-pointer items-center gap-2 py-1 text-sm text-muted-foreground sm:ml-auto">
+          <Checkbox
+            checked={hideDone}
+            onCheckedChange={(value) => setHideDone(value === true)}
+          />
+          Ocultar hechos
+        </label>
       </div>
 
-      {view.all ? (
-        <TeamBoard
-          columns={columns}
-          names={names}
-          showDone={!hideDone}
-          today={today}
-          actions={actions}
-        />
-      ) : shown.length === 0 ? (
-        <div className="rounded-lg border border-border bg-card">
-          <EmptyState title={done > 0 ? "Nada pendiente" : "Sin pendientes"}>
-            {done > 0
-              ? "Todo lo escrito está hecho. Desmarca “Ocultar hechos” para repasarlo."
-              : "Escribe el primero arriba. Una frase basta."}
-          </EmptyState>
-        </div>
-      ) : (
-        <PersonBoard
-          // Cada persona estrena tablero: ni una caja a medio escribir ni un
-          // "Ver más" abierto pasan de una a otra.
-          key={owner}
-          owner={owner}
-          groups={shown}
-          showDone={!hideDone}
-          today={today}
-          isCollapsed={(g) => collapsed.has(collapseKey(owner, g.locationId))}
-          onCollapse={(g, value) =>
-            collapse((next) => {
-              const key = collapseKey(owner, g.locationId)
-              if (value) next.add(key)
-              else next.delete(key)
-            })
-          }
-          onMove={move}
-          onAdd={(g, body) =>
-            add(body, g.locationId, g.locationId ? g.name : null)
-          }
-          actions={actions}
-        />
-      )}
+      <Board
+        // Cada vista estrena tablero: un "Ver más" abierto no pasa a otra.
+        key={view.all ? "todo" : owner}
+        columns={columns}
+        names={names}
+        showDone={!hideDone}
+        today={today}
+        actions={actions}
+      />
     </div>
   )
 }

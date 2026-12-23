@@ -7,12 +7,12 @@ import {
 import { Instrument } from "@/components/panel/page-header"
 import {
   daysAgo,
+  columnName,
   type accountLoad,
   type BoardColumn,
 } from "@/lib/pendings/columns"
-import { ownerName } from "@/lib/pendings/owners"
 
-/** Un mosaico por columna. Siempre dicen lo de todos, sea cual sea el filtro. */
+/** Un mosaico por columna de lo que está a la vista. */
 export function SummaryTiles({
   columns,
   today,
@@ -21,9 +21,12 @@ export function SummaryTiles({
   today: string
 }) {
   return (
-    <ul aria-label="Resumen" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+    <ul aria-label="Resumen" className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-3">
       {columns.map(({ id, open }) => {
-        const oldest = open.at(-1)
+        const oldest = open.reduce<string | null>(
+          (min, p) => (min && min < p.createdAt ? min : p.createdAt),
+          null,
+        )
         return (
           <li
             key={id}
@@ -32,11 +35,11 @@ export function SummaryTiles({
           >
             <p className="num display text-3xl leading-none">{open.length}</p>
             <p className="mt-2 text-sm font-medium">
-              {id === "no-urgente" ? "No urgente" : ownerName(id)}
+              {columnName(id)}
             </p>
             <p className="num mt-0.5 text-xs text-muted-foreground">
               {oldest
-                ? `El más viejo, ${daysAgo(oldest.createdAt, today)}`
+                ? `El más viejo, ${daysAgo(oldest, today)}`
                 : "Nada abierto"}
             </p>
           </li>

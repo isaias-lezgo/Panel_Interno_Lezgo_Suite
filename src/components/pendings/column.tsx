@@ -1,11 +1,26 @@
 "use client"
 
 import { useState } from "react"
-import { ClockIcon, Trash2Icon } from "lucide-react"
+import { ArrowRightLeftIcon, Trash2Icon } from "lucide-react"
 
 import { StatusChip } from "@/components/signal/status-chip"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+import {
+  bucketName,
+  isPendingBucket,
+  PENDING_BUCKETS,
+  type PendingBucket,
+} from "@/lib/pendings/buckets"
 import { daysAgo, type BoardColumn } from "@/lib/pendings/columns"
 import { stampDateTime } from "@/lib/format"
 import type { Pending } from "@/lib/types"
@@ -16,10 +31,12 @@ import { cn } from "@/lib/utils"
  * acciones. Nunca va solo: el nombre siempre está escrito al lado.
  */
 export const TONE: Record<BoardColumn["id"], string> = {
-  "juan-carlos": "var(--chart-2)",
+  hoy: "var(--status-risk)",
+  semana: "var(--status-live)",
+  espera: "var(--status-warn)",
+  "juan-carlos": "var(--chart-3)",
   isaias: "var(--chart-3)",
-  ivan: "var(--chart-4)",
-  "no-urgente": "var(--status-idle)",
+  ivan: "var(--chart-3)",
 }
 
 export const toneStyle = (tone: string) =>
@@ -37,7 +54,7 @@ export const isDraft = (p: Pending) => p.id.startsWith("draft_")
 
 export type RowActions = {
   onToggle: (id: string, done: boolean) => void
-  onNotUrgent: (id: string, notUrgent: boolean) => void
+  onMove: (id: string, bucket: PendingBucket) => void
   onDelete: (id: string) => void
 }
 
@@ -62,17 +79,16 @@ export function PendingRows({
   done,
   today,
   accountOf,
-  ownerOf,
+  showBucket,
   actions,
 }: {
   open: Pending[]
   done: Pending[]
   /** Hoy en México, `YYYY-MM-DD`. */
   today: string
-  /** Se omite cuando la columna ya es de una subcuenta. */
-  accountOf?: (p: Pending) => string
-  /** Se omite cuando la columna ya es de una persona. */
-  ownerOf?: (p: Pending) => string
+  accountOf: (p: Pending) => string
+  /** En la columna de una persona, cada renglón dice cuándo toca. */
+  showBucket: boolean
   actions: RowActions
 }) {
   const [limit, setLimit] = useState(DONE_FIRST)
@@ -86,8 +102,8 @@ export function PendingRows({
             key={p.id}
             pending={p}
             today={today}
-            account={accountOf?.(p)}
-            owner={ownerOf?.(p)}
+            account={accountOf(p)}
+            showBucket={showBucket}
             actions={actions}
           />
         ))}
@@ -118,20 +134,18 @@ function Row({
   pending,
   today,
   account,
-  owner,
+  showBucket,
   actions,
 }: {
   pending: Pending
   today: string
-  account?: string
-  owner?: string
+  account: string
+  showBucket: boolean
   actions: RowActions
 }) {
   // Un pendiente que el servidor todavía no confirma no se puede marcar ni
   // borrar: su id no existe en Neon.
   const draft = isDraft(pending)
-  // Lo hecho ya no espera nada: ni etiqueta ni botón.
-  const waiting = pending.notUrgent && !pending.done
   const when = pending.done
     ? `hecho ${daysAgo(pending.doneAt ?? pending.createdAt, today)}`
     : daysAgo(pending.createdAt, today)
@@ -148,12 +162,10 @@ function Row({
           }
         />
         <span className={cn("min-w-0 flex-1", pending.done && "opacity-70")}>
-          {account && (
-            // El color se acerca al del texto para que se lea en chico.
-            <span className="block text-xs font-semibold text-[color-mix(in_oklab,var(--tone)_65%,var(--foreground))]">
-              {account}
-            </span>
-          )}
+          {/* El color se acerca al del texto para que se lea en chico. */}
+          <span className="block text-xs font-semibold text-[color-mix(in_oklab,var(--tone)_65%,var(--foreground))]">
+            {account}
+          </span>
           <span
             className={cn(
               "block text-sm leading-snug wrap-anywhere",
@@ -166,7 +178,6 @@ function Row({
       </label>
       <div className="mt-1 flex min-h-6 items-center gap-1 pl-7">
         <p className="num min-w-0 flex-1 text-xs text-muted-foreground">
-          {owner && <>{owner} · </>}
           {draft ? (
             "guardando…"
           ) : (
@@ -176,29 +187,51 @@ function Row({
           )}
           {pending.id.startsWith("tb_") && " · Tablero de Claude"}
         </p>
-        {/* En la columna "No urgente" ya lo dice el título. */}
-        {waiting && !owner && (
-          <StatusChip tone="idle" className="shrink-0">
-            No urgente
+        {/* "Esta semana" es lo normal y no se anuncia; lo hecho ya no toca. */}
+        {showBucket && !pending.done && pending.bucket !== "semana" && (
+          <StatusChip
+            tone={pending.bucket === "hoy" ? "risk" : "warn"}
+            className="shrink-0"
+          >
+            {bucketName(pending.bucket)}
           </StatusChip>
         )}
         {!pending.done && (
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            className={ACTION}
-            disabled={draft}
-            aria-pressed={pending.notUrgent}
-            title={waiting ? "Quitar “no urgente”" : "Marcar como no urgente"}
-            aria-label={
-              waiting
-                ? `Quitar “no urgente” a “${pending.body}”`
-                : `Marcar “${pending.body}” como no urgente`
-            }
-            onClick={() => actions.onNotUrgent(pending.id, !pending.notUrgent)}
-          >
-            <ClockIcon />
-          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <Button
+                  size="icon-xs"
+                  variant="ghost"
+                  className={cn(ACTION, "aria-expanded:opacity-100")}
+                  disabled={draft}
+                  title="Mover a otra columna"
+                  aria-label={`Mover “${pending.body}” a otra columna`}
+                />
+              }
+            >
+              <ArrowRightLeftIcon />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-52">
+              <DropdownMenuGroup>
+                <DropdownMenuLabel>Mover a</DropdownMenuLabel>
+                <DropdownMenuRadioGroup
+                  value={pending.bucket}
+                  onValueChange={(next) => {
+                    if (isPendingBucket(next) && next !== pending.bucket) {
+                      actions.onMove(pending.id, next)
+                    }
+                  }}
+                >
+                  {PENDING_BUCKETS.map((b) => (
+                    <DropdownMenuRadioItem key={b.id} value={b.id} closeOnClick>
+                      {b.name}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
         )}
         <Button
           size="icon-xs"

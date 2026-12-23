@@ -6,6 +6,7 @@ import { z } from "zod"
 import { daysUntil, dueStatus } from "@/lib/implementations/due"
 import { STAGES } from "@/lib/implementations/write"
 import { answer, byCurrency, match, plain, units, unitsOrNull } from "@/lib/mcp/answer"
+import { bucketName } from "@/lib/pendings/buckets"
 import { ownerName } from "@/lib/pendings/owners"
 import {
   getBillingFeed,
@@ -232,7 +233,7 @@ export function registerReads(server: McpServer) {
             .map(implementationOut),
           openPendings: pendings
             .filter((p) => !p.done && p.ghlLocationId && locations.has(p.ghlLocationId))
-            .map((p) => ({ id: p.id, text: p.body, owner: ownerName(p.owner), notUrgent: p.notUrgent })),
+            .map((p) => ({ id: p.id, text: p.body, owner: ownerName(p.owner), when: bucketName(p.bucket) })),
           invoiceCount: invoices.length,
           invoices: invoices.slice(0, 24).map(invoiceOut),
         }

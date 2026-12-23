@@ -1,3 +1,4 @@
+import { bucketRank } from "@/lib/pendings/buckets"
 import type { Pending, PendingGroup } from "@/lib/types"
 
 /** El grupo de lo que no es de nadie. Siempre se dibuja al final. */
@@ -24,17 +25,14 @@ export function locationName(
  * no contesta o la subcuenta ya no está; si tampoco hay, queda el id, que al
  * menos se puede buscar.
  *
- * Dentro de un grupo, lo abierto va del más viejo al más nuevo y lo marcado
- * "no urgente" baja al pie de lo abierto, antes de lo hecho.
- *
- * `order` son los ids de subcuenta en el orden en que la persona los dejó al
- * arrastrarlos. Los que no aparecen ahí van después, por nombre, y "Sin
- * subcuenta" siempre al final.
+ * Dentro de un grupo, lo abierto va por cuándo toca —hoy, esta semana,
+ * esperando respuesta— y luego del más viejo al más nuevo. Los grupos van por
+ * nombre y "Sin subcuenta" siempre al final. La vista no los usa: son la
+ * forma en que leen los pendientes el MCP y el copiloto.
  */
 export function groupPendings(
   rows: Pending[],
   names: ReadonlyMap<string, string>,
-  order: readonly string[] = [],
 ): PendingGroup[] {
   const groups = new Map<string, PendingGroup>()
 
@@ -58,39 +56,15 @@ export function groupPendings(
   for (const group of groups.values()) {
     group.open.sort(
       (a, b) =>
-        Number(a.notUrgent) - Number(b.notUrgent) ||
+        bucketRank(a.bucket) - bucketRank(b.bucket) ||
         a.createdAt.localeCompare(b.createdAt),
     )
     group.done.sort((a, b) => closedAt(b).localeCompare(closedAt(a)))
   }
 
-  const rank = new Map(order.map((id, i) => [id, i]))
   return [...groups.values()].sort((a, b) => {
     if (!a.locationId) return 1
     if (!b.locationId) return -1
-    const ra = rank.get(a.locationId) ?? Infinity
-    const rb = rank.get(b.locationId) ?? Infinity
-    if (ra !== rb) return ra - rb
     return a.name.localeCompare(b.name, "es")
   })
-}
-
-/**
- * El orden nuevo tras soltar `moved` en el lugar de `target`. Se calcula
- * sobre todos los grupos con subcuenta, también los que "Ocultar hechos" tiene
- * escondidos, y se guarda completo: desde el primer arrastre, cada
- * subcuenta de la pestaña queda con su lugar explícito.
- */
-export function moveGroup(
-  groups: readonly PendingGroup[],
-  moved: string,
-  target: string,
-): string[] {
-  const ids = groups.flatMap((g) => (g.locationId ? [g.locationId] : []))
-  const from = ids.indexOf(moved)
-  const to = ids.indexOf(target)
-  if (from < 0 || to < 0 || from === to) return ids
-  const next = [...ids]
-  next.splice(to, 0, ...next.splice(from, 1))
-  return next
 }

@@ -2,6 +2,7 @@
 
 import type { PlanLine } from "@/lib/clients/account"
 import type { Usage } from "@/lib/clients/usage"
+import type { PendingBucket } from "@/lib/pendings/buckets"
 import type { PendingOwner } from "@/lib/pendings/owners"
 
 /**
@@ -357,8 +358,8 @@ export type Pending = {
   /** Nombre al escribirlo; sirve de respaldo cuando GHL no contesta. */
   ghlLocationName: string | null
   done: boolean
-  /** Puede esperar: baja al pie de los abiertos de su grupo. */
-  notUrgent: boolean
+  /** Cuándo toca: para hoy, esta semana o esperando respuesta. */
+  bucket: PendingBucket
   /** ISO con zona, `null` mientras siga abierto. */
   doneAt: string | null
   /** ISO con zona. */
@@ -371,8 +372,8 @@ export type PendingGroup = {
   locationId: string | null
   name: string
   /**
-   * El más viejo primero: es el que más lleva esperando. Los "no urgentes"
-   * van después, también del más viejo al más nuevo.
+   * Primero lo de hoy, luego lo de la semana y al final lo que espera
+   * respuesta; en cada uno, el más viejo primero.
    */
   open: Pending[]
   /** El último hecho primero. */

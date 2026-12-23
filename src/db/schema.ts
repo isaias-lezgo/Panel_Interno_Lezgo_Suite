@@ -11,6 +11,7 @@ import {
   timestamp,
 } from "drizzle-orm/pg-core"
 
+import type { PendingBucket } from "@/lib/pendings/buckets"
 import type { BoardState } from "@/lib/pendings/board"
 
 import type { UsageReading, UsageStatus } from "../lib/clients/usage"
@@ -212,7 +213,8 @@ export const implementationContacts = pgTable(
  * `implementations`, para que la lista se lea aunque GHL no conteste.
  * Marcar hecho no borra: `done_at` ordena los tachados al pie del grupo.
  * `owner` es la pestaña en la que vive (`src/lib/pendings/owners.ts`).
- * `not_urgent` lo manda al pie de los abiertos de su grupo: puede esperar.
+ * `bucket` es cuándo toca (`src/lib/pendings/buckets.ts`). Reemplazó a
+ * `not_urgent`, que sigue en Neon pero ya no se lee.
  * `board` solo existe en los que vienen del tablero de Claude: lo último que
  * dijo el tablero, para saber quién cambió qué (`src/lib/pendings/board.ts`).
  */
@@ -223,28 +225,13 @@ export const pendings = pgTable("pendings", {
   ghlLocationId: text("ghl_location_id"),
   ghlLocationName: text("ghl_location_name"),
   done: boolean("done").notNull().default(false),
-  notUrgent: boolean("not_urgent").notNull().default(false),
+  bucket: text("bucket").$type<PendingBucket>().notNull().default("semana"),
   doneAt: timestamp("done_at", { withTimezone: true, mode: "string" }),
   createdAt: timestamp("created_at", { withTimezone: true, mode: "string" })
     .notNull()
     .defaultNow(),
   board: jsonb("board").$type<BoardState>(),
 })
-
-/**
- * El orden de los grupos de subcuenta en la pestaña de cada persona, tal
- * como lo dejó al arrastrarlos. Una subcuenta sin fila aquí va después de
- * las ordenadas, por nombre; "Sin subcuenta" no tiene fila y va al final.
- */
-export const pendingGroupOrder = pgTable(
-  "pending_group_order",
-  {
-    owner: text("owner").notNull(),
-    ghlLocationId: text("ghl_location_id").notNull(),
-    position: integer("position").notNull(),
-  },
-  (t) => [primaryKey({ columns: [t.owner, t.ghlLocationId] })],
-)
 
 export const invoices = pgTable("invoices", {
   id: text("id").primaryKey(),
