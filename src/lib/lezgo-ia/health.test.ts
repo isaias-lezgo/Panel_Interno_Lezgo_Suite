@@ -17,6 +17,7 @@ import {
   attentionOf,
   fatesOf,
   funnelOf,
+  measuredSince,
   readinessOf,
   resultOf,
   teamsOf,
@@ -220,12 +221,14 @@ describe("attentionOf", () => {
 })
 
 describe("resultOf", () => {
-  const label = (t: Thread, measured = true) => resultOf(t, new Set(), measured).label
+  const label = (t: Thread, d = data()) => resultOf(t, new Set(), measuredSince(d)).label
   it("dice en qué acabó cada mensaje", () => {
     expect(label(thread({ leads: ["a"], attended: ["a"] }))).toBe("Lead atendido")
     expect(label(thread({ leads: ["a", "b"], attended: ["a"] }))).toBe("1 de 2 leads atendidos")
     expect(label(thread({ leads: ["a"] }))).toBe("Sin atender")
-    expect(label(thread({ leads: ["a"] }), false)).toBe("Enviado")
+    expect(label(thread({ leads: ["a"] }), data({ runs: [] }))).toBe("Enviado")
+    // Mandado antes de que el motor midiera: no se sabe, y no se acusa a nadie.
+    expect(label(thread({ leads: ["a"] }, "2026-12-05T18:00:00.000Z"))).toBe("Enviado")
     expect(label(thread())).toBe("Enviado")
     expect(label(question(ago(1)))).toBe("Sin contestar")
   })

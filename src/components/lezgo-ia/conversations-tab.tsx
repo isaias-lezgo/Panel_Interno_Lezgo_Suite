@@ -19,8 +19,9 @@ import { actionKindLabel, type GhlAction } from "@/data/lezgo-ia-ops"
 import { fullDate } from "@/lib/format"
 import {
   answeredThreads,
-  isMeasured,
+  isUnattended,
   lastAt,
+  measuredSince,
   nameOf,
   personKey,
   resultOf,
@@ -49,17 +50,10 @@ type Conversation = {
   preview: string
 }
 
-const matches = (c: Conversation, filter: Filter, measured: boolean) => {
+const matches = (c: Conversation, filter: Filter, measuredFrom: number) => {
   switch (filter) {
     case "sin-atender":
-      return (
-        measured &&
-        c.threads.some(
-          (t) =>
-            t.delivery?.status === "sent" &&
-            (t.leads?.length ?? 0) > (t.attended?.length ?? 0),
-        )
-      )
+      return c.threads.some((t) => isUnattended(t, measuredFrom))
     case "preguntas":
       return c.threads.some((t) => t.kind === "question")
     case "acciones":
@@ -87,7 +81,7 @@ export function ConversationsTab({
   const [filter, setFilter] = useState<Filter>("todas")
   const [query, setQuery] = useState("")
   const [openKey, setOpenKey] = useState(initialPerson ?? "")
-  const measured = isMeasured(data)
+  const since = measuredSince(data)
   const answered = useMemo(() => answeredThreads(data.threads), [data.threads])
 
   const people = useMemo(() => {
@@ -141,7 +135,7 @@ export function ConversationsTab({
         c.actions.some((a) => a.contact.toLowerCase().includes(q)) ||
         c.threads.some((t) => t.messages.some((m) => m.text.toLowerCase().includes(q))),
     )
-  const rows = scoped.filter((c) => matches(c, filter, measured))
+  const rows = scoped.filter((c) => matches(c, filter, since))
   const open = rows.find((c) => c.key === openKey) ?? rows[0]
 
   if (people.length === 0) {
@@ -178,7 +172,7 @@ export function ConversationsTab({
         </div>
         <div role="group" aria-label="Filtrar conversaciones" className="flex flex-wrap gap-1">
           {filters.map((f) => {
-            const count = scoped.filter((c) => matches(c, f.value, measured)).length
+            const count = scoped.filter((c) => matches(c, f.value, since)).length
             return (
               <button
                 key={f.value}
@@ -237,7 +231,7 @@ export function ConversationsTab({
               ))}
             </ul>
           </Instrument>
-          <Chat key={open.key} conversation={open} answered={answered} measured={measured} />
+          <Chat key={open.key} conversation={open} answered={answered} measuredFrom={since} />
         </div>
       )}
     </div>
@@ -254,11 +248,11 @@ const PAGE = 20
 function Chat({
   conversation: c,
   answered,
-  measured,
+  measuredFrom,
 }: {
   conversation: Conversation
   answered: Set<string>
-  measured: boolean
+  measuredFrom: number
 }) {
   const [pages, setPages] = useState(1)
   const threads = [...c.threads].sort((a, b) => lastAt(b) - lastAt(a))
@@ -311,7 +305,7 @@ function Chat({
                   message={entry.message}
                   thread={entry.thread}
                   name={c.name}
-                  result={entry.last ? resultOf(entry.thread, answered, measured) : null}
+                  result={entry.last ? resultOf(entry.thread, answered, measuredFrom) : null}
                 />
               ),
             )}

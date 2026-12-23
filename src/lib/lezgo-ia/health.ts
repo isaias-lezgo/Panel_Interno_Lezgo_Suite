@@ -415,11 +415,27 @@ export function nameOf(thread: Thread, accounts: Map<string, Subaccount>) {
 
 /* ------------------------------------------------------------ resultado */
 
+/**
+ * El motor mide desde el 23 de diciembre de 2026 y mira 14 días atrás: de lo
+ * mandado antes de esto nunca se supo si se atendió.
+ */
+const MEASURED_SINCE = Date.parse("2026-12-09T07:06:00Z")
+
+/** Desde cuándo se sabe si los avisos se atendieron. */
+export const measuredSince = (data: LezgoIaData) =>
+  !isMeasured(data) ? Infinity : data.source === "demo" ? 0 : MEASURED_SINCE
+
+/** Se avisó de leads y alguno sigue igual. Lo que nunca se midió no cuenta. */
+export const isUnattended = (thread: Thread, since: number) =>
+  thread.delivery?.status === "sent" &&
+  firstAt(thread) >= since &&
+  (thread.leads?.length ?? 0) > (thread.attended?.length ?? 0)
+
 /** En qué acabó un mensaje, para su etiqueta. */
 export function resultOf(
   thread: Thread,
   answered: Set<string>,
-  measured: boolean,
+  since: number,
 ): { tone: Tone; label: string } {
   const status = thread.delivery?.status
   if (status === "failed") return { tone: "risk", label: "No salió" }
@@ -437,7 +453,7 @@ export function resultOf(
   }
   if (attended > 0) return { tone: "build", label: `${attended} de ${leads} leads atendidos` }
   if (answered.has(thread.id)) return { tone: "live", label: "Contestó" }
-  if (leads > 0 && measured) return { tone: "warn", label: "Sin atender" }
+  if (isUnattended(thread, since)) return { tone: "warn", label: "Sin atender" }
   return { tone: "idle", label: "Enviado" }
 }
 

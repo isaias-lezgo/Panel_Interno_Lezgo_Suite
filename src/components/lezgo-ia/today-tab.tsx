@@ -13,8 +13,8 @@ import {
   attentionOf,
   fatesOf,
   funnelOf,
-  isMeasured,
   lastAt,
+  measuredSince,
   nameOf,
   personKey,
   resultOf,
@@ -251,7 +251,7 @@ function Feed({ data, onGo }: { data: LezgoIaData; onGo: (target: Target) => voi
   const items = useMemo(() => {
     const accounts = new Map(data.subaccounts.map((s) => [s.id, s]))
     const answered = answeredThreads(data.threads)
-    const measured = isMeasured(data)
+    const since = measuredSince(data)
     const all: FeedItem[] = [
       ...data.threads.map((t) => ({
         id: t.id,
@@ -259,7 +259,7 @@ function Feed({ data, onGo }: { data: LezgoIaData; onGo: (target: Target) => voi
         who: nameOf(t, accounts),
         where: accounts.get(t.subaccountId)?.name ?? "",
         text: t.kind === "question" ? `Preguntó: ${t.subject}` : t.subject,
-        result: resultOf(t, answered, measured),
+        result: resultOf(t, answered, since),
         person: personKey(t),
         times: 1,
       })),
