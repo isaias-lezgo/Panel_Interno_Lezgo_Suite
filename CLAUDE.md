@@ -476,7 +476,17 @@ leyendo pláticas. El diseño, con umbrales y porqués, está en
   siguiente tanda se abre a los 7 días. "Ya lo mandé" y "Descartar" viven en
   `maintenance_actions`; `followup.ts` compara después y dice si mejoró. Lo que
   es nuestro (WhatsApp desconectado, sin saldo, automatización mal armada) va en
-  "Nos toca a nosotros" y no se le escribe al cliente.
+  "Nos toca a nosotros" y no se le escribe al cliente; si es grave sale arriba del
+  mensaje, para arreglarlo antes. "Abrir su chat" lleva a su contacto en Lezgo
+  Suite. Una lectura de más de un día no entra a un mensaje.
+- **Un mensaje no puede ser falso.** Si agregas una señal, dale una base mínima, su
+  frase para el 100% (`whole`) y, si varias condiciones comparten señal, su caso en
+  `canJudge`: perder la base no es "Resuelto". A quien ya tiene una implementación
+  con bot no se le ofrece otro (`hasAutomation`). "Recientes" son las oportunidades
+  creadas en 90 días, que es lo que se lee: el cliente ve más en su cuenta. Una
+  llamada entrante no cuenta como mensaje sin contestar.
+- Mientras un punto espera resultado, esa subcuenta no recibe otro con la misma
+  solución (`solution` en `SIGNALS`): sería pedir lo mismo con otras palabras.
 - **En arranque y zombis** solo muestran lo que nos toca a nosotros.
 - **Revisión de Claude** (`review-store.ts`): una tarea en la nube a las 6:00 am
   usa `maintenance_queue`, `maintenance_account` y `save_maintenance_review` del
@@ -493,6 +503,8 @@ leyendo pláticas. El diseño, con umbrales y porqués, está en
   responde 401 con la app. Con muchas lecturas seguidas GHL contesta 429 desde su
   buscador: esa subcuenta no guarda foto y la siguiente llamada la reintenta.
 - Las tres tablas se crearon con `drizzle/mantenimiento.sql`, idénticas al esquema.
+  El diagnóstico y las notas de Claude sí se guardan: solo la instrucción de la
+  tarea evita que traigan un nombre.
 
 **Lezgo IA.** El producto aún no existe; la vista es una vista previa sobre
 datos reales. Con GHL y Neon, `getLezgoIaData()` toma las subcuentas de

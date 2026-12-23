@@ -160,14 +160,13 @@ export type AppointmentStats = {
   unmarked: number
   /** Agendadas en los próximos 30 días; falta en las primeras fotos. */
   upcoming?: number
+  /** Canceladas en los mismos 60 días: el calendario se usa. */
+  cancelled?: number
 }
 
 export function summarizeAppointments(events: GhlCalendarEvent[], now: number): AppointmentStats {
- const live = events.filter(
-    (e) =>
-      !e.deleted &&
-      !["cancelled", "invalid"].includes(e.appointmentStatus ?? ""),
-  )
+  const kept = events.filter((e) => !e.deleted && e.appointmentStatus !== "invalid")
+  const live = kept.filter((e) => e.appointmentStatus !== "cancelled")
   const past = live.filter((e) => Date.parse(e.startTime) < now)
   const count = (...statuses: string[]) =>
     past.filter((e) => statuses.includes(e.appointmentStatus ?? "")).length
@@ -177,6 +176,7 @@ export function summarizeAppointments(events: GhlCalendarEvent[], now: number): 
     noshow: count("noshow"),
     unmarked: count("confirmed", "new"),
     upcoming: live.length - past.length,
+    cancelled: kept.length - live.length,
   }
 }
 

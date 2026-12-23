@@ -737,7 +737,7 @@ const RAMP_DAYS = 45
  * deducen aquí en cada lectura. `rows` es lo que da `listClientRows()`.
  */
 export async function getMaintenanceBoard(rows: ClientRow[]): Promise<MaintenanceBoard> {
-  const empty = { rows: [], readAt: null, unread: 0 }
+  const empty = { rows: [], readAt: null, unread: [] }
   if (!db) return { ...empty, error: "Mantenimiento necesita la base de datos y GoHighLevel." }
   const database = db
   const today = mexicoDay()
@@ -831,10 +831,12 @@ export async function getMaintenanceBoard(rows: ClientRow[]): Promise<Maintenanc
             ? [signalDay(action, h.reading, contextOf(h.ghlLocationId, h.day, false))]
             : [],
         )
-    return { action, ...outcomeOf(action, days, today) }
+    const last = days.filter((d) => d.judged).sort((a, b) => a.day.localeCompare(b.day)).at(-1)
+    const now = last && last.day > mexicoDay(action.createdAt) ? (last.finding?.value ?? null) : null
+    return { action, ...outcomeOf(action, days, today), now }
   }
 
-  let unread = 0
+  const unread: string[] = []
   const board = rows.flatMap((client): MaintenanceRow[] => {
     if (client.orphaned) return []
     const row: MaintenanceRow = {
@@ -859,7 +861,7 @@ export async function getMaintenanceBoard(rows: ClientRow[]): Promise<Maintenanc
     for (const location of usage.rows.filter((u) => u.clientId === client.id)) {
       const snapshot = latest.get(location.locationId)
       if (!snapshot || snapshot.reading.access !== "ok") {
-        unread++
+        unread.push(location.locationName)
         continue
       }
       const { reading } = snapshot

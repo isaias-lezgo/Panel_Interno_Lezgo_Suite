@@ -311,6 +311,15 @@ export async function readMaintenance(
       follow: { sampled: judged.length, singleAttempt: judged.filter(Boolean).length },
       aftercare: { sampled: silences.length, silent: silences.filter(Boolean).length },
       userIds: users.users.filter((u) => !u.deleted && !isLezgoStaff(u)).map((u) => u.id),
+      activeUserIds: [
+        ...new Set(
+          [
+            ...contacts.list,
+            ...followUps.list,
+            ...[...won.list, ...lost.list].filter((o) => closedWithin(o, 90, now)),
+          ].flatMap((x) => x.assignedTo ?? []),
+        ),
+      ],
       dormant,
       dnd,
     }

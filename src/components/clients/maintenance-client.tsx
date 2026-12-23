@@ -269,13 +269,18 @@ function Sent({
               )}
             </p>
             <ul className="space-y-1.5">
-              {b.items.map(({ action, outcome }) => (
+              {b.items.map(({ action, outcome, now }) => (
                 <li key={action.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
                   <StatusChip tone={outcomeTone[outcome]}>{outcomeLabel[outcome]}</StatusChip>
                   <span>
                     {SIGNALS[action.signal].title}
                     {action.better !== "zero" && (
-                      <span className="num text-muted-foreground"> · era {formatValue(action)}</span>
+                      <span className="num text-muted-foreground">
+                        {" "}
+                        · era {formatValue(action)}
+                        {typeof now === "number" &&
+                          `, va en ${formatValue({ value: now, format: action.format })}`}
+                      </span>
                     )}
                   </span>
                 </li>

@@ -135,3 +135,9 @@ describe("summarizeMessages", () => {
     expect(s).toMatchObject({ writers: 2, optOutContacts: 1, whatsappApi: 1, otherChannels: 1 })
   })
 })
+
+it("una llamada entrante no es un mensaje sin contestar", () => {
+  const call = msg("inbound", 0, { messageType: "TYPE_IVR_CALL", body: undefined })
+  expect(stats([call])).toMatchObject({ inbound: 0, waiting: 0, unanswered24h: 0, writers: 0 })
+  expect(stats([msg("inbound", 0), out({ messageType: "TYPE_CALL" }, 30)])).toMatchObject({ waiting: 1, unanswered24h: 0 })
+})

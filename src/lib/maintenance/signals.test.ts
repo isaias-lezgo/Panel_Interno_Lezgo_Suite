@@ -185,6 +185,40 @@ describe("relaciones entre señales", () => {
     expect(found(run((r) => { r.messages.medianOffHoursMin = 900; r.messages.repliesOffHours = 2 }), "R2")).toBeUndefined()
   })
 
+  it("a quien ya tiene nuestro bot no se le vende otro", () => {
+    const slow: Patch = (r) => { r.messages.unanswered24h = 30 }
+    const text = (extra: Partial<SignalContext>, patch = slow) => found(run(patch, extra), "R1")!.paragraph
+    expect(text({})).toContain("Un asistente con IA")
+    expect(text({ implementations: [bot()] })).toContain("ajustar el asistente que ya tienes")
+    expect(text({ implementations: [{ ...bot(), stage: "build" }] })).toContain("que te estamos preparando")
+    expect(text({}, (r) => { slow(r); r.messages.outbound = { person: 10, automatic: 0, unknown: 90 } })).toContain("Si nadie los está atendiendo")
+  })
+
+  it("lo que dice el mensaje es lo que se midió", () => {
+    const text = (id: SignalId, patch: Patch) => found(run(patch), id)!.paragraph
+    // Solo se leen las oportunidades creadas en 90 días: el cliente ve más en su cuenta.
+    expect(text("E1", (r) => { r.funnel.firstStageOld = 60 })).toContain("leads abiertos recientes")
+    expect(text("E2", (r) => { r.funnel.stale21d = 50 })).toContain("leads abiertos recientes")
+    expect(text("T1", (r) => { r.funnel.unassigned = 30 })).toContain("leads abiertos recientes")
+    // Y las inasistencias, sobre las citas que alguien marcó.
+    expect(text("C2", (r) => { r.appointments.showed = 14; r.appointments.noshow = 6 })).toContain("citas con resultado marcado")
+  })
+
+  it("quien tiene contactos o ventas cerradas no está sin actividad", () => {
+    const idle: Patch = (r) => { r.userIds = ["u1", "u2", "y", "z"] }
+    expect(found(run(idle), "T2")).toBeDefined()
+    expect(found(run((r) => { idle(r); r.activeUserIds = ["z"] }), "T2")).toBeUndefined()
+  })
+
+  it("una cita cancelada también se agendó", () => {
+    expect(found(run((r) => { r.appointments = { past: 0, showed: 0, noshow: 0, unmarked: 0, cancelled: 1 } }), "C1")).toBeUndefined()
+  })
+
+  it("muchos mensajes parados por una automatización son graves", () => {
+    expect(found(run((r) => { r.messages.failed.setup = 49 }), "S1")?.severity).toBe("warn")
+    expect(found(run((r) => { r.messages.failed.setup = 50 }), "S1")?.severity).toBe("critical")
+  })
+
   it("un embudo con la mitad de sus etapas vacías es normal; con 60%, no", () => {
     expect(found(run((r) => { r.funnel.usedStages = 5; r.funnel.totalStages = 10 }), "E7")).toBeUndefined()
     expect(found(run((r) => { r.funnel.usedStages = 4; r.funnel.totalStages = 10 }), "E7")?.condition).toBe("E7.sin_uso")

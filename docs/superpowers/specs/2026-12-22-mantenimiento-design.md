@@ -235,7 +235,7 @@ más 1 si es grave:
 En empate gana el nivel más alto y luego el orden de la tabla. Así, un lead
 caliente sin respuesta va siempre antes que un motivo de pérdida vacío.
 
-En la misma tanda no van dos hallazgos con la misma solución: R1 y R2 piden un
+En la misma tanda, ni mientras uno espera resultado en esa subcuenta, no van dos hallazgos con la misma solución: R1 y R2 piden un
 bot, E1 y E2 piden mover el embudo; entra el de más puntos y el lugar libre es
 para el siguiente. Soluciones compartidas: bot (R1, R2, X3), embudo (E1, E2, E5,
 E7), seguimiento (R4, B1), datos de cierre (E3, E6), citas (C2, C3), equipo (T2,

@@ -16,7 +16,13 @@ const REST_DAYS = 30
 export type LocatedFinding = Finding & { locationId: string; locationName: string }
 
 /** El envío con su resultado y el día en que se supo. */
-export type FollowUp = { action: Action; outcome: Outcome; at: string | null }
+export type FollowUp = {
+  action: Action
+  outcome: Outcome
+  at: string | null
+  /** La cifra de la última lectura; `null` si ya no sale o no se pudo saber. */
+  now?: number | null
+}
 
 const order = Object.keys(SIGNALS) as SignalId[]
 
@@ -49,7 +55,11 @@ export function pickBatch(
 
   const resting = (f: LocatedFinding) =>
     live.some(({ action, at }) => {
-      if (action.locationId !== f.locationId || action.signal !== f.signal) return false
+      if (action.locationId !== f.locationId) return false
+      // Mientras espera resultado, tampoco se pide lo mismo con otras palabras.
+      const waiting = action.kind === "sent" && at === null
+      if (waiting && SIGNALS[action.signal].solution === SIGNALS[f.signal].solution) return true
+      if (action.signal !== f.signal) return false
       if (action.kind === "dismissed") {
         return today < shiftDay(mexicoDay(action.createdAt), DISMISSED_DAYS)
       }
@@ -68,12 +78,15 @@ export function pickBatch(
 }
 
 const COUNT = ["", "una cosa que te puede", "2 cosas que te pueden", "3 cosas que te pueden"]
+const MORE = ["", "otra cosa que te puede", "otras 2 cosas que te pueden", "otras 3 cosas que te pueden"]
 
 /** `paragraphs` va por `findingKey`; lo que no esté ahí usa el texto base. */
 export function buildMessage(
   items: LocatedFinding[],
   paragraphs: Record<string, string>,
   multiLocation: boolean,
+  /** Ya se le mandó otra antes. */
+  again = false,
 ): string {
   if (items.length === 0) return ""
   const body = items.map((f, i) => {
@@ -83,7 +96,7 @@ export function buildMessage(
     return `${items.length > 1 ? `${i + 1}. ` : ""}${where}${text}`
   })
   return [
-    `Hola, revisamos tu cuenta y vimos ${COUNT[items.length]} ayudar a vender más:`,
+    `Hola, ${again ? "seguimos revisando" : "revisamos"} tu cuenta y vimos ${(again ? MORE : COUNT)[items.length]} ayudar a vender más:`,
     ...body,
     "¿Te ayudamos a dejarlo listo?",
   ].join("\n\n")

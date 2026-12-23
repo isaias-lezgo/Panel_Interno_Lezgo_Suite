@@ -36,6 +36,7 @@ export function isTransientGhlError(error: unknown) {
 }
 
 export type GhlContact = {
+  assignedTo?: string | null
   id: string
   locationId?: string
   firstName?: string

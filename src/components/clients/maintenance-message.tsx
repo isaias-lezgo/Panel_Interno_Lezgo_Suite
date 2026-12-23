@@ -38,7 +38,8 @@ export function MaintenanceMessage({
   const id = useId()
 
   const picked = row.batch.filter((f) => !off.includes(findingKey(f)))
-  const built = buildMessage(picked, row.paragraphs, many)
+  const again = row.followUps.some((f) => f.action.kind === "sent")
+  const built = buildMessage(picked, row.paragraphs, many, again)
   const text = edited ?? built
   const byClaude = picked.filter((f) => row.paragraphs[findingKey(f)]).length
   const reviewed = row.locations.map((l) => l.reviewedDay).filter((d) => d !== null).sort().at(-1)

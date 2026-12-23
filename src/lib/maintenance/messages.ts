@@ -141,6 +141,8 @@ export function summarizeMessages(
   const threads = new Map<string, GhlMessage[]>()
 
   for (const m of messages) {
+    // Una llamada que entra no espera un mensaje; una que sale sí cuenta como respuesta.
+    if (m.direction === "inbound" && /CALL/.test(m.messageType ?? "")) continue
     const thread = m.conversationId ?? m.contactId ?? m.id
     const seen = threads.get(thread)
     if (seen) seen.push(m)

@@ -54,6 +54,13 @@ describe("pickBatch", () => {
     expect(pickBatch(all, [act(6)], day)).toEqual({ batch: [], nextAt: "2026-12-23" })
     expect(sig(pickBatch(all, [act(7, "R1")], day))).toEqual(["E1", "B1"])
   })
+  it("no pide lo mismo con otras palabras mientras espera resultado", () => {
+    // E1 y E2 se arreglan igual: ordenando el embudo.
+    expect(sig(pickBatch([f("E2"), f("B1")], [act(8, "E1")], day))).toEqual(["B1"])
+    expect(sig(pickBatch([f("E2", "warn", { locationId: "B" })], [act(8, "E1")], day))).toEqual(["E2"])
+    expect(sig(pickBatch([f("E2")], [act(29, "E1", {}, day)], day))).toEqual(["E2"])
+    expect(sig(pickBatch([f("E2")], [act(8, "E1", { kind: "dismissed" })], day))).toEqual(["E2"])
+  })
   it("con resultado, la señal descansa 30 días", () => {
     expect(sig(pickBatch([f("R1")], [act(58, "R1", {}, "2026-11-23")], day))).toEqual([])
     expect(sig(pickBatch([f("R1")], [act(59, "R1", {}, "2026-11-22")], day))).toEqual(["R1"])
@@ -81,6 +88,10 @@ describe("buildMessage", () => {
     expect(buildMessage([all], {}, false)).toContain("Todos en espera.")
     expect(buildMessage([{ ...all, value: 82 }], {}, false)).toContain("El 82%")
     expect(buildMessage([all], { "A:R1": "Son {cifra}." }, false)).toContain("Son 100%.")
+  })
+  it("la segunda tanda no se presenta como la primera", () => {
+    expect(buildMessage([f("R1"), f("E1")], {}, false, true)).toContain("Hola, seguimos revisando tu cuenta y vimos otras 2 cosas que te pueden")
+    expect(buildMessage([f("R1")], {}, false, true)).toContain("vimos otra cosa que te puede")
   })
   it("con un punto no numera, y con varias subcuentas la nombra", () => {
     const text = buildMessage([f("R1")], {}, true)

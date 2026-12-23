@@ -24,6 +24,8 @@ export type MaintenanceStats = {
   aftercare: { sampled: number; silent: number }
   /** Usuarios de la subcuenta, sin el equipo Lezgo. */
   userIds: string[]
+  /** Con contactos asignados o ventas cerradas recientes; falta en las primeras fotos. */
+  activeUserIds?: string[]
   /** Contactos sin actividad en 90 días. */
   dormant: number
   dnd: number

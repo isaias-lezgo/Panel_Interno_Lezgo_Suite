@@ -46,8 +46,8 @@ export type MaintenanceRow = {
 export type MaintenanceBoard = {
   rows: MaintenanceRow[]
   readAt: string | null
-  /** Subcuentas de clientes vigentes que no se pudieron leer. */
-  unread: number
+  /** Nombres de las subcuentas de clientes vigentes que no se pudieron leer. */
+  unread: string[]
   error: string | null
 }
 

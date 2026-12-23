@@ -231,8 +231,8 @@ async function MaintenanceSection({
   const hint = board.readAt
     ? [
         `lectura ${stamp(board.readAt)}`,
-        board.unread > 0 &&
-          `${board.unread} ${board.unread === 1 ? "subcuenta" : "subcuentas"} sin lectura`,
+        board.unread.length > 0 &&
+          `${board.unread.length} ${board.unread.length === 1 ? "subcuenta" : "subcuentas"} sin lectura`,
       ]
         .filter(Boolean)
         .join(" · ")
@@ -250,8 +250,14 @@ async function MaintenanceSection({
       <p className="text-xs text-muted-foreground">
         Se lee de GoHighLevel cada madrugada. Salen hasta 3 recomendaciones por cliente, de lo
         más urgente a lo menos, y la siguiente tanda a los 7 días. El panel no manda nada:
-        copia el mensaje, envíalo tú y aprieta “Ya lo mandé” para medir si mejoró.
+        copia el mensaje, envíalo tú y aprieta “Ya lo mandé” para medir si mejoró. “Leads
+        recientes” son los creados en los últimos 90 días.
       </p>
+      {board.unread.length > 0 && (
+        <p className="text-xs text-muted-foreground">
+          Sin lectura: {board.unread.join(", ")}. El motivo está en la pestaña Uso.
+        </p>
+      )}
     </>
   )
 }
