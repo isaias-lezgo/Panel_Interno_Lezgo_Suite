@@ -48,7 +48,7 @@ describe("summarizeFunnel", () => {
     expect(f).toMatchObject({
       open: 5,
       firstStageOld: 3,
-      firstStageName: "Lead recibido a",
+      firstStageName: null,
       stale21d: 1,
       usedStages: 3,
       totalStages: 6,
@@ -125,7 +125,7 @@ it("solo cuentan las citas que ya pasaron", () => {
        event(1, "cancelled"), event(1, "new", { deleted: true })],
       now,
     ),
-  ).toEqual({ past: 3, showed: 1, noshow: 1, unmarked: 1 })
+  ).toEqual({ past: 3, showed: 1, noshow: 1, unmarked: 1, upcoming: 1 })
 })
 
 describe("muestras", () => {

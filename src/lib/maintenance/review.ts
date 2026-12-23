@@ -2,6 +2,7 @@ import { shiftDay } from "@/lib/clients/usage"
 import { shortDate } from "@/lib/format"
 
 import { CONVERSATION_SIGNALS, type ConversationSignalId, type ReviewSignal } from "./review-types"
+import type { SignalDay } from "./followup"
 import type { Finding } from "./signals"
 
 /** La revisión de Claude: qué se le acepta y cómo se vuelve hallazgo. */
@@ -65,13 +66,27 @@ export function reviewFindings(signals: ReviewSignal[], sampleSize: number, day:
       severity: rule.severity,
       value: count,
       format: "count" as const,
-      better: "down" as const,
+      // La muestra cambia cada vez: comparar conteos diría "mejoró" por azar.
+      better: "zero" as const,
       base: sampleSize,
       text: `En ${count} de ${sampleSize} conversaciones revisadas el ${shortDate(day)}, ${rule.text}`,
       paragraph: rule.paragraph,
       audience: rule.audience,
     }
   })
+}
+
+/** Con menos pláticas, no encontrar una señal no dice que se resolvió. */
+const MIN_SAMPLE = 10
+
+export function reviewDay(
+  condition: string,
+  review: { signals: ReviewSignal[]; sample: unknown[]; day: string },
+): SignalDay {
+  const { signals, sample, day } = review
+  const finding =
+    reviewFindings(signals, sample.length, day).find((f) => f.condition === condition) ?? null
+  return { day, finding, judged: finding !== null || sample.length >= MIN_SAMPLE }
 }
 
 export const isFresh = (day: string, today: string) => day >= shiftDay(today, -REVIEW_DAYS)
@@ -130,7 +145,11 @@ export function validateReview(
       return fail(`El párrafo de ${p.condition} va de 1 a ${PARAGRAPH_MAX} caracteres.`)
     }
     if (/\d/.test(text)) return fail(`El párrafo de ${p.condition} trae dígitos: usa {cifra}.`)
-    if (/https?:|www\.|@/i.test(text)) return fail(`El párrafo de ${p.condition} trae un enlace o correo.`)
+    if (/https?:|www\.|@|\w\.(com|mx|net|org|io|app|link|ly|me)\b/i.test(text)) return fail(`El párrafo de ${p.condition} trae un enlace o correo.`)
+    if (/\b(mitad|tercio|cuarta parte)\b/i.test(text)) {
+      return fail(`El párrafo de ${p.condition} trae una cantidad: usa {cifra}.`)
+    }
+    if (text.split("{cifra}").length > 2) return fail("{cifra} va una sola vez.")
     if (/[{}]/.test(text.replaceAll("{cifra}", ""))) return fail("El único hueco permitido es {cifra}.")
     if (text.includes("{cifra}") && !finding.paragraph.includes("{cifra}")) {
       return fail(`${p.condition} no lleva cifra: quita {cifra}.`)

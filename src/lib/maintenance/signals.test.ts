@@ -169,6 +169,22 @@ describe("relaciones entre señales", () => {
     })
   })
 
+  it("el motivo que se dice es el más común, y si es nuestro no va al cliente", () => {
+    const e = run((r) => {
+      r.messages.outbound = { person: 60, automatic: 0, unknown: 0 }
+      r.messages.failed = { ...r.messages.failed, disconnected: 2, setup: 4 }
+    })
+    expect(found(e, "S1")).toMatchObject({ condition: "S1.sin_entregar", audience: "us" })
+    expect(found(e, "S1")!.text).toContain("automatización")
+  })
+
+  it("no se afirma lo que no consta: envíos sin saber de quién, citas por venir, dos respuestas", () => {
+    expect(run((r) => { r.messages.outbound = { person: 90, automatic: 0, unknown: 10 } }).firing.map((f) => f.condition)).not.toContain("C1.automatizaciones")
+    expect(found(run((r) => { r.appointments = { past: 0, showed: 0, noshow: 0, unmarked: 0, upcoming: 2 } }), "C1")).toBeUndefined()
+    expect(found(run((r) => { r.messages.medianReplyMin = 300; r.messages.repliesInHours = 2 }), "R1")).toBeUndefined()
+    expect(found(run((r) => { r.messages.medianOffHoursMin = 900; r.messages.repliesOffHours = 2 }), "R2")).toBeUndefined()
+  })
+
   it("un embudo con la mitad de sus etapas vacías es normal; con 60%, no", () => {
     expect(found(run((r) => { r.funnel.usedStages = 5; r.funnel.totalStages = 10 }), "E7")).toBeUndefined()
     expect(found(run((r) => { r.funnel.usedStages = 4; r.funnel.totalStages = 10 }), "E7")?.condition).toBe("E7.sin_uso")
@@ -194,7 +210,7 @@ describe("relaciones entre señales", () => {
 
 it.each([
   [82.4, "percent", "82%"], [45, "minutes", "45 min"], [200, "minutes", "3 h"],
-  [4320, "minutes", "3 días"], [1857, "count", "1,857"],
+  [4320, "minutes", "3 días"], [99.6, "percent", "99%"], [100, "percent", "100%"], [119, "minutes", "2 h"], [1857, "count", "1,857"],
 ] as const)("formatValue %s %s", (value, format, text) =>
   expect(formatValue({ value, format })).toBe(text),
 )
@@ -218,6 +234,16 @@ describe("signalDay", () => {
     expect(at("L2.Facebook", only(29, 30))).toBe("sigue")
     expect(at("L2.Facebook", only(30, 30))).toBe("sigue")
     expect(at("L2.Facebook", only(0, 2))).toBe("limpio")
+  })
+  it("perder la base de una condición no la resuelve", () => {
+    expect(at("E3.sin_monto", (r) => { r.closed = { ...r.closed, won: 4, wonNoValue: 4 } })).toBe("no se sabe")
+    expect(at("E3.sin_monto", (r) => { r.closed = { ...r.closed, won: 0, lost: 0 } })).toBe("no se sabe")
+    expect(at("E3.sin_monto", () => {})).toBe("limpio")
+    expect(at("B2.piden", (r) => { r.messages.writers = 20; r.messages.optOutContacts = 5 })).toBe("no se sabe")
+    expect(at("T1.concentrado", (r) => { r.userIds = ["u1", "u2"]; r.funnel.topOwnerShare = 1 })).toBe("no se sabe")
+    expect(at("S1.sin_entregar", (r) => { r.messages.failed.disconnected = 30 })).toBe("no se sabe")
+    expect(at("S1.sin_entregar", () => {})).toBe("limpio")
+    expect(at("R1.mediana", (r) => { r.messages.repliesInHours = 2; r.messages.medianReplyMin = 200 })).toBe("no se sabe")
   })
   it("con envíos ambiguos no se afirma que ya automatizaron", () => {
     expect(at("C1.automatizaciones", (r) => { r.messages.outbound = { person: 5, automatic: 0, unknown: 90 } })).toBe("no se sabe")

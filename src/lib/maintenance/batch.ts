@@ -77,7 +77,8 @@ export function buildMessage(
 ): string {
   if (items.length === 0) return ""
   const body = items.map((f, i) => {
-    const text = (paragraphs[findingKey(f)] ?? f.paragraph).replaceAll("{cifra}", formatValue(f))
+    const all = f.format === "percent" && f.value >= 100 ? f.whole : undefined
+    const text = (paragraphs[findingKey(f)] ?? all ?? f.paragraph).replaceAll("{cifra}", formatValue(f))
     const where = multiLocation ? `${f.locationName}: ` : ""
     return `${items.length > 1 ? `${i + 1}. ` : ""}${where}${text}`
   })

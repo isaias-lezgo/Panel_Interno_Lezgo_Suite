@@ -76,6 +76,12 @@ describe("buildMessage", () => {
     expect(text).not.toContain("{cifra}")
     expect(text).not.toContain("Norte")
   })
+  it("con 100% dice todos, salvo que Claude haya escrito el suyo", () => {
+    const all = f("R1", "warn", { value: 100, whole: "Todos en espera." })
+    expect(buildMessage([all], {}, false)).toContain("Todos en espera.")
+    expect(buildMessage([{ ...all, value: 82 }], {}, false)).toContain("El 82%")
+    expect(buildMessage([all], { "A:R1": "Son {cifra}." }, false)).toContain("Son 100%.")
+  })
   it("con un punto no numera, y con varias subcuentas la nombra", () => {
     const text = buildMessage([f("R1")], {}, true)
     expect(text).toContain("Norte: El 82%")

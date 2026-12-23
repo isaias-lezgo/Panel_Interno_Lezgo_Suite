@@ -1,6 +1,6 @@
 import { expect, it } from "vitest"
 
-import { reviewFindings, validateReview, type ReviewInput } from "./review"
+import { reviewDay, reviewFindings, validateReview, type ReviewInput } from "./review"
 import type { Finding } from "./signals"
 
 const sample = Array.from({ length: 20 }, (_, i) => `c${i}`)
@@ -23,7 +23,7 @@ it("solo acepta conversaciones de la muestra y con el mínimo de cada señal", (
 })
 it("los párrafos no traen dígitos, enlaces ni hallazgos inactivos", () => {
   expect(run(par("E1", "El {cifra} sigue ahí.")).ok).toBe(true)
-  for (const bad of ["El 82% sigue ahí.", "Mira www.x.com", "Usa {nombre}", ""]) {
+  for (const bad of ["Entra a promo-x.com/oferta", "Casi la mitad sigue ahí.", "{cifra} y {cifra}", "El 82% sigue ahí.", "Mira www.x.com", "Usa {nombre}", ""]) {
     expect(run(par("E1", bad)).ok, bad).toBe(false)
   }
   expect(run(par("E2", "Hola")).ok).toBe(false)
@@ -34,5 +34,12 @@ it("los párrafos no traen dígitos, enlaces ni hallazgos inactivos", () => {
 it("el conteo lo hace el código, con la fecha de la revisión", () => {
   const [f] = reviewFindings([{ id: "X2", conversationIds: ["c1", "c2"], note: "" }], 20, "2026-12-22")
   expect(f).toMatchObject({ severity: "critical", value: 2, base: 20, audience: "client" })
+  expect(f.better).toBe("zero")
   expect(f.text).toContain("En 2 de 20 conversaciones revisadas")
+})
+it("una muestra chica no resuelve nada", () => {
+  const review = (n: number) => ({ signals: [], sample: sample.slice(0, n), day: "2026-12-22" })
+  expect(reviewDay("X2", review(0)).judged).toBe(false)
+  expect(reviewDay("X2", review(9)).judged).toBe(false)
+  expect(reviewDay("X2", review(10))).toMatchObject({ judged: true, finding: null })
 })

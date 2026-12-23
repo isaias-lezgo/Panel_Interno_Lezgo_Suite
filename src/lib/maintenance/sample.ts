@@ -9,7 +9,10 @@ import type { SampleRef } from "./review-types"
 export const SAMPLE_SIZE = 20
 const DAY = 86_400_000
 
-const LINK = /\b(?:https?:\/\/|www\.)\S+/gi
+const LINK =
+  /\b(?:https?:\/\/|www\.)\S+|\b[\w-]+(?:\.[\w-]+)*\.(?:com|mx|net|org|io|app|link|ly|me)\b(?:\/\S*)?/gi
+/** RFC y CURP. */
+const KEY = /\b[A-ZÑ&]{3,4}\d{6}(?:[HM][A-Z]{5}[A-Z\d]\d|[A-Z\d]{3})\b/gi
 const EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g
 /** Un adjunto suele llevar el nombre de la persona en el del archivo. */
 const FILE = />(?:DOCUMENT|IMAGE|VIDEO|AUDIO)<\s*[^\n]*|[\p{L}\p{N}_()-]+\.(?:pdf|docx?|xlsx?|jpe?g|png|heic|mp4|vcf)\b/giu
@@ -20,6 +23,9 @@ const PHONE = /\+?\(?\d(?:[\s().-]*\d){9,}/g
 const INTRODUCTION =
   /((?:^|[^\p{L}])(?:[Ss]oy|[Mm]e llamo|[Mm]i nombre(?: completo)? es|[Nn]ombre(?: completo)?:|[Aa] nombre de|[Aa]tiende|[Ll]e saluda)\s+)\p{Lu}\p{L}+(?:\s+(?:de(?: la| los)?\s+)?\p{Lu}\p{L}+){0,3}/gu
 
+/** "Me llamo pedro ramírez y…": en minúsculas solo si la frase no deja duda. */
+const LOWER_NAME =
+  /((?:^|[^\p{L}])(?:me llamo|mi nombre(?: completo)? es)\s+)\p{L}{3,}(?:\s+(?!(?:y|de|del|soy|para|por|en|quiero|busco)(?!\p{L}))\p{L}{3,}){0,3}/giu
 /** "Hola Alma", "Mucho gusto Mónica"; "Hola Buenas tardes" no es un nombre. */
 const GREETING =
   /((?:^|[^\p{L}])(?:[Hh]ola|[Mm]ucho gusto|[Gg]racias|[Ee]stimad[oa]),?[ ]+)(?!(?:Buen|Muy|Much|Qu[eé]|Soy|Me|Mi|Te|Con|Una?|El|La|Somos|Quier|Gracias)\p{L}*(?!\p{L}))\p{Lu}\p{Ll}+/gu
@@ -35,11 +41,13 @@ const PARTICLES = new Set(["del", "los", "las", "san", "santa"])
 export function redact(text: string, names: string[]): string {
   const known = new Set(names.flatMap(words).filter((w) => w.length > 2 && !PARTICLES.has(w)))
   return text
-    .replace(LINK, "[enlace]")
     .replace(FILE, "[archivo]")
     .replace(EMAIL, "[correo]")
+    .replace(LINK, "[enlace]")
+    .replace(KEY, "[clave]")
     .replace(PHONE, "[teléfono]")
     .replace(INTRODUCTION, "$1[nombre]")
+    .replace(LOWER_NAME, "$1[nombre]")
     .replace(GREETING, "$1[nombre]")
     .replace(/[\p{L}\p{M}]+/gu, (w) => (known.has(plain(w)) ? "[nombre]" : w))
 }

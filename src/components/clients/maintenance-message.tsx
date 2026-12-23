@@ -1,7 +1,7 @@
 "use client"
 
 import { useId, useRef, useState, useTransition } from "react"
-import { CheckIcon, CopyIcon } from "lucide-react"
+import { CheckIcon, CopyIcon, ExternalLinkIcon } from "lucide-react"
 import { toast } from "sonner"
 
 import { markSent } from "@/app/(panel)/clientes/actions"
@@ -130,6 +130,15 @@ export function MaintenanceMessage({
           <Button size="sm" onClick={copy} disabled={!text.trim()}>
             {copied ? <CheckIcon aria-hidden /> : <CopyIcon aria-hidden />}
             <span aria-live="polite">{copied ? "Copiado" : "Copiar mensaje"}</span>
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            nativeButton={false}
+            render={<a href={row.chatUrl} target="_blank" rel="noreferrer" />}
+          >
+            Abrir su chat
+            <ExternalLinkIcon aria-hidden />
           </Button>
           <Button
             size="sm"

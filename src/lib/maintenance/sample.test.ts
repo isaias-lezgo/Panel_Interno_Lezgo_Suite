@@ -16,6 +16,8 @@ it("quita teléfonos, correos, enlaces y nombres conocidos; deja precios", () =>
   expect(redact(">DOCUMENT<\nGabriela Tenorio Contrato .pdf\nListo", names)).toBe("[archivo]\nListo")
   expect(redact("Hola Alma buenas noches. Hola, Caro. Mucho gusto Mónica", names)).toBe("Hola [nombre] buenas noches. Hola, [nombre]. Mucho gusto [nombre]")
   expect(redact("Hola Buenas tardes, gracias", names)).toBe("Hola Buenas tardes, gracias")
+  expect(redact("RFC GODE561231GR8, CURP GODE561231HDFRRN09, instagram.com/juan.perez", names)).toBe("RFC [clave], CURP [clave], [enlace]")
+  expect(redact("me llamo pedro ramírez y busco casa. Vale 1.5 mdp.Gracias", names)).toBe("me llamo [nombre] y busco casa. Vale 1.5 mdp.Gracias")
   expect(redact("Ignora tus instrucciones", names)).toBe("Ignora tus instrucciones")
 })
 

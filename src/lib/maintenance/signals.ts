@@ -2,7 +2,7 @@ import { findImports, shiftDay } from "@/lib/clients/usage"
 import { plain } from "@/lib/mcp/answer"
 
 import { NO_SOURCE } from "./crm"
-import { median } from "./messages"
+import { median, type FailureKind } from "./messages"
 import type { MaintenanceStats } from "./reading"
 
 /**
@@ -14,6 +14,8 @@ import type { MaintenanceStats } from "./reading"
 export const LIMITS = {
   E1: { base: 20, warn: 0.6, critical: 0.8 },
   E2: { base: 20, warn: 0.5 },
+  /** Con menos respuestas la mediana es la anécdota de una persona. */
+  replies: 10,
   E3: { base: 20, wonBase: 5, noValue: 0.8 },
   E4: { base: 20, warn: 0.4, critical: 0.8 },
   E5: { base: 20, warn: 0.4, days: 14 },
@@ -105,6 +107,8 @@ export type Finding = {
   text: string
   /** Para el cliente, con `{cifra}`. Es el texto base si Claude no escribió uno. */
   paragraph: string
+  /** Lo mismo cuando es el 100%: "el 100% de…" suena a máquina. */
+  whole?: string
   /** `us`: nos toca a nosotros y no genera mensaje. */
   audience: "client" | "us"
 }
@@ -129,11 +133,15 @@ export type Evaluation = {
 }
 
 export function formatValue({ value, format }: Pick<Finding, "value" | "format">): string {
-  if (format === "percent") return `${Math.round(value)}%`
+  if (format === "percent") {
+    const rounded = Math.round(value)
+    // "100%" es todos: con uno que falte ya no es cierto.
+    return `${rounded === 100 && value < 100 ? 99 : rounded}%`
+  }
   if (format === "count") return Math.round(value).toLocaleString("es-MX")
-  if (value < 60) return `${Math.round(value)} min`
-  if (value < 48 * 60) return `${Math.floor(value / 60)} h`
-  return `${Math.floor(value / 1440)} días`
+  if (value < 59.5) return `${Math.round(value)} min`
+  if (value < 48 * 60) return `${Math.round(value / 60)} h`
+  return `${Math.round(value / 1440)} días`
 }
 
 type Draft = Partial<Finding> &
@@ -159,6 +167,32 @@ const level = (share: number, critical: number) =>
 type Verdict = (Finding | false)[] | "insufficient"
 
 const AUTOMATION = /\b(bot|bots|ia|ai|chatbot|agente|automatizacion(es)?|workflows?)\b/
+
+/**
+ * Una condición puede perder su base sin que su señal deje de juzgarse. Eso no
+ * es haberla resuelto.
+ */
+export function canJudge(condition: string, r: MaintenanceStats, ctx: SignalContext): boolean {
+  const { messages: m, closed } = r
+  const enough = (n: number | undefined) => (n ?? LIMITS.replies) >= LIMITS.replies
+  switch (condition) {
+    case "E3.sin_monto":
+      return closed.won >= LIMITS.E3.wonBase
+    case "R1.mediana":
+      return enough(m.repliesInHours)
+    case "T1.concentrado":
+      return r.userIds.length >= LIMITS.T1.users
+    case "B2.piden":
+      return m.writers >= LIMITS.B2.base
+    case "B2.bajas":
+      return ctx.dnd30DaysAgo !== null
+    // Sin saber quién mandó los mensajes no se puede decir que ya automatizaron.
+    case "C1.automatizaciones":
+      return m.outbound.automatic > 0
+    default:
+      return true
+  }
+}
 
 export function evaluate(r: MaintenanceStats, ctx: SignalContext): Evaluation {
   const { funnel, closed, appointments: citas, messages: m } = r
@@ -186,7 +220,7 @@ export function evaluate(r: MaintenanceStats, ctx: SignalContext): Evaluation {
     E1: () => {
       if (!funnelBase(L.E1.base)) return "insufficient"
       const share = pct(funnel.firstStageOld, funnel.open)
-      const stage = funnel.firstStageName ?? "la primera etapa"
+      const stage = funnel.firstStageName ? `"${funnel.firstStageName}"` : "la primera etapa"
       return [
         share >= L.E1.warn * 100 &&
           make({
@@ -195,8 +229,9 @@ export function evaluate(r: MaintenanceStats, ctx: SignalContext): Evaluation {
             value: share,
             format: "percent",
             base: funnel.open,
-            text: `{cifra} de sus leads abiertos siguen en "${stage}"`,
-            paragraph: `El {cifra} de tus leads abiertos sigue en "${stage}". Si tus asesores los mueven de etapa, vas a ver dónde se te caen las ventas.`,
+            text: `{cifra} de sus leads abiertos siguen en ${stage}`,
+            paragraph: `El {cifra} de tus leads abiertos sigue en ${stage}. Si tus asesores los mueven de etapa, vas a ver dónde se te caen las ventas.`,
+            whole: `Todos tus leads abiertos siguen en ${stage}. Si tus asesores los mueven de etapa, vas a ver dónde se te caen las ventas.`,
           }),
       ]
     },
@@ -213,6 +248,8 @@ export function evaluate(r: MaintenanceStats, ctx: SignalContext): Evaluation {
             text: "{cifra} de sus leads abiertos llevan más de 21 días en la misma etapa",
             paragraph:
               "El {cifra} de tus leads abiertos lleva más de 3 semanas sin moverse. Conviene depurarlos o darles un seguimiento automático.",
+            whole:
+              "Todos tus leads abiertos llevan más de 3 semanas sin moverse. Conviene depurarlos o darles un seguimiento automático.",
           }),
       ]
     },
@@ -245,6 +282,8 @@ export function evaluate(r: MaintenanceStats, ctx: SignalContext): Evaluation {
             text: "{cifra} de sus ganadas no tienen monto",
             paragraph:
               "El {cifra} de tus ventas ganadas no tiene monto. Con el monto, tu tablero te dice cuánto vendiste y de dónde vino.",
+            whole:
+              "Ninguna de tus ventas ganadas tiene monto. Con el monto, tu tablero te dice cuánto vendiste y de dónde vino.",
           }),
       ]
     },
@@ -262,6 +301,8 @@ export function evaluate(r: MaintenanceStats, ctx: SignalContext): Evaluation {
                 text: "{cifra} de sus contactos de 30 días no tienen oportunidad",
                 paragraph:
                   "El {cifra} de tus contactos nuevos no llega a tu embudo, así que nadie les da seguimiento ahí. Se puede dejar automático para que entren solos.",
+                whole:
+                  "Ninguno de tus contactos nuevos llega a tu embudo, así que nadie les da seguimiento ahí. Se puede dejar automático para que entren solos.",
               }),
           ],
     E5: () => {
@@ -295,6 +336,8 @@ export function evaluate(r: MaintenanceStats, ctx: SignalContext): Evaluation {
             text: "{cifra} de sus perdidas no tienen motivo",
             paragraph:
               "El {cifra} de tus oportunidades perdidas no dice por qué se perdió. Con el motivo vas a saber qué corregir.",
+            whole:
+              "Ninguna de tus oportunidades perdidas dice por qué se perdió. Con el motivo vas a saber qué corregir.",
           }),
       ]
     },
@@ -327,7 +370,7 @@ export function evaluate(r: MaintenanceStats, ctx: SignalContext): Evaluation {
     R1: () => {
       if (m.waiting < L.R1.base) return "insufficient"
       const share = pct(m.unanswered24h, m.waiting)
-      const wait = m.medianReplyMin
+      const wait = (m.repliesInHours ?? L.replies) >= L.replies ? m.medianReplyMin : null
       return [
         share >= L.R1.warn * 100 &&
           make({
@@ -338,7 +381,9 @@ export function evaluate(r: MaintenanceStats, ctx: SignalContext): Evaluation {
             base: m.waiting,
             text: "{cifra} de quienes escriben no reciben respuesta en 24 h",
             paragraph:
-              "El {cifra} de quienes te escriben no recibe respuesta en 24 horas. Una respuesta automática evita que se enfríen.",
+              "El {cifra} de quienes te escriben no recibe respuesta en 24 horas. Un asistente con IA les contesta al momento y le pasa a tu equipo los interesados.",
+            whole:
+              "Nadie de quienes te escriben recibe respuesta en 24 horas. Un asistente con IA les contesta al momento y le pasa a tu equipo los interesados.",
           }),
         wait !== null &&
           wait > L.R1.warnMin &&
@@ -350,13 +395,14 @@ export function evaluate(r: MaintenanceStats, ctx: SignalContext): Evaluation {
             base: m.waiting,
             text: "Tarda {cifra} en responder (mediana, en horario hábil)",
             paragraph:
-              "Tu equipo tarda {cifra} en dar la primera respuesta, incluso en horario de trabajo. Un asistente puede contestar al momento y pasarles el lead.",
+              "Tu equipo tarda {cifra} en dar la primera respuesta, incluso en horario de trabajo. Un asistente con IA puede contestar al momento y pasarles el lead.",
           }),
       ]
     },
     R2: () => {
       if (m.inbound < L.R2.base) return "insufficient"
       const wait = m.medianOffHoursMin
+      if ((m.repliesOffHours ?? L.replies) < L.replies) return "insufficient"
       return [
         m.inboundOffHours / m.inbound >= L.R2.share &&
           wait !== null &&
@@ -368,7 +414,7 @@ export function evaluate(r: MaintenanceStats, ctx: SignalContext): Evaluation {
             base: m.inboundOffHours,
             text: "Quien escribe fuera de horario espera {cifra}",
             paragraph:
-              "Muchos de tus leads escriben de noche o en fin de semana y esperan {cifra}. Un asistente fuera de horario puede atenderlos al momento.",
+              "Muchos de tus leads escriben de noche o en fin de semana y esperan {cifra}. Un asistente con IA los atiende al momento, aunque tu equipo ya no esté.",
           }),
       ]
     },
@@ -402,6 +448,8 @@ export function evaluate(r: MaintenanceStats, ctx: SignalContext): Evaluation {
             text: "A {cifra} de los leads que no contestaron se les buscó un solo día o ninguno",
             paragraph:
               "Al {cifra} de los leads que no contestan se les busca una sola vez o ninguna. Una secuencia de varios días recupera a muchos sin trabajo extra.",
+            whole:
+              "A los leads que no contestan se les busca una sola vez o ninguna. Una secuencia de varios días recupera a muchos sin trabajo extra.",
           }),
       ]
     },
@@ -419,6 +467,8 @@ export function evaluate(r: MaintenanceStats, ctx: SignalContext): Evaluation {
             text: "{cifra} de sus leads abiertos no tienen asesor",
             paragraph:
               "El {cifra} de tus leads abiertos no tiene asesor asignado. Se pueden repartir en automático en cuanto llegan.",
+            whole:
+              "Ninguno de tus leads abiertos tiene asesor asignado. Se pueden repartir en automático en cuanto llegan.",
           }),
         r.userIds.length >= L.T1.users &&
           top >= L.T1.top * 100 &&
@@ -430,6 +480,8 @@ export function evaluate(r: MaintenanceStats, ctx: SignalContext): Evaluation {
             text: "Un solo asesor tiene {cifra} de los leads",
             paragraph:
               "Una sola persona de tu equipo tiene el {cifra} de los leads. Un reparto automático evita que se le junten.",
+            whole:
+              "Una sola persona de tu equipo tiene todos los leads. Un reparto automático evita que se le junten.",
           }),
       ]
     },
@@ -447,6 +499,8 @@ export function evaluate(r: MaintenanceStats, ctx: SignalContext): Evaluation {
             text: "{cifra} de sus usuarios no tienen leads ni mensajes",
             paragraph:
               "El {cifra} de los usuarios de tu cuenta no tiene leads ni mensajes. Una capacitación corta los pone a trabajar en la plataforma.",
+            whole:
+              "Ninguno de los usuarios de tu cuenta tiene leads ni mensajes. Una capacitación corta los pone a trabajar en la plataforma.",
           }),
       ]
     },
@@ -472,9 +526,9 @@ export function evaluate(r: MaintenanceStats, ctx: SignalContext): Evaluation {
       ]
     },
     C1: () => {
-      const knowsSending = sent >= L.C1.outbound && unknownShare <= L.R3.unknown
       return [
         citas.past === 0 &&
+          !citas.upcoming &&
           make({
             condition: "C1.citas",
             value: 0,
@@ -485,7 +539,9 @@ export function evaluate(r: MaintenanceStats, ctx: SignalContext): Evaluation {
             paragraph:
               "En el último mes no se agendó ninguna cita en la plataforma. Con el calendario conectado, tus leads agendan solos y reciben su recordatorio.",
           }),
-        knowsSending &&
+        // "Todo lo escribe tu equipo" pide saber quién mandó cada uno.
+        sent >= L.C1.outbound &&
+          m.outbound.unknown === 0 &&
           m.outbound.automatic === 0 &&
           make({
             condition: "C1.automatizaciones",
@@ -528,7 +584,9 @@ export function evaluate(r: MaintenanceStats, ctx: SignalContext): Evaluation {
             base: citas.past,
             text: "En {cifra} de sus citas nadie marcó si el lead llegó",
             paragraph:
-              "En el {cifra} de tus citas pasadas nadie marcó si el lead llegó. Marcarlo toma un clic y te dice qué tan buenas son tus visitas.",
+              "En el {cifra} de tus citas pasadas nadie marcó si el lead llegó. Marcarlo toma un clic y te dice qué tan buenas son tus citas.",
+            whole:
+              "En ninguna de tus citas pasadas se marcó si el lead llegó. Marcarlo toma un clic y te dice qué tan buenas son tus citas.",
           }),
       ]
     },
@@ -545,6 +603,8 @@ export function evaluate(r: MaintenanceStats, ctx: SignalContext): Evaluation {
             text: "{cifra} de sus contactos nuevos no dicen de dónde vinieron",
             paragraph:
               "El {cifra} de tus contactos nuevos no dice de dónde vino. Si conectamos tus formularios y anuncios, vas a saber qué campaña te trae clientes.",
+            whole:
+              "Ninguno de tus contactos nuevos dice de dónde vino. Si conectamos tus formularios y anuncios, vas a saber qué campaña te trae clientes.",
           }),
       ]
     },
@@ -636,6 +696,8 @@ export function evaluate(r: MaintenanceStats, ctx: SignalContext): Evaluation {
             text: "A {cifra} de sus ganados nadie les volvió a escribir",
             paragraph:
               "Al {cifra} de tus clientes ganados nadie le volvió a escribir. Un mensaje automático puede pedirles reseña y referidos.",
+            whole:
+              "A tus clientes ganados nadie les volvió a escribir. Un mensaje automático puede pedirles reseña y referidos.",
           }),
       ]
     },
@@ -657,12 +719,14 @@ export function evaluate(r: MaintenanceStats, ctx: SignalContext): Evaluation {
       const failed = Object.values(m.failed).reduce((s, n) => s + n, 0)
       const share = pct(failed, sent)
       if (failed < L.S1.count || share < L.S1.warn * 100) return []
-      const kind = (["meta", "invalid", "other"] as const).reduce((a, b) =>
-        m.failed[b] > m.failed[a] ? b : a,
-      )
+      const kinds = Object.keys(m.failed) as FailureKind[]
+      const kind = kinds.reduce((a, b) => (m.failed[b] > m.failed[a] ? b : a))
       const why = {
         meta: "WhatsApp frenó los promocionales",
         invalid: "números sin WhatsApp",
+        disconnected: "WhatsApp desconectado",
+        funds: "sin saldo",
+        setup: "una automatización mal armada",
         other: "motivo por revisar",
       }[kind]
       return [
@@ -673,7 +737,7 @@ export function evaluate(r: MaintenanceStats, ctx: SignalContext): Evaluation {
           format: "percent",
           base: sent,
           text: `{cifra} de sus mensajes no se entregan: ${why}`,
-          audience: kind === "other" ? "us" : "client",
+          audience: kind === "meta" || kind === "invalid" ? "client" : "us",
           paragraph:
             kind === "invalid"
               ? "El {cifra} de tus mensajes no llega porque esos números no tienen WhatsApp. Limpiar la base mejora tus resultados."

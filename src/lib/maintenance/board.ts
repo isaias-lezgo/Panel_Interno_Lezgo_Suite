@@ -4,7 +4,7 @@ import { mexicoDay } from "@/lib/time"
 import type { FollowUp, LocatedFinding } from "./batch"
 import type { Action, SignalDay } from "./followup"
 import type { PartialRead, MaintenanceStats } from "./reading"
-import { evaluate, type SignalContext, type SignalId } from "./signals"
+import { canJudge, evaluate, type SignalContext, type SignalId } from "./signals"
 
 export type MaintenanceLocation = {
   id: string
@@ -12,6 +12,8 @@ export type MaintenanceLocation = {
   /** Solo manda por WhatsApp API: no es un error, da contexto. */
   onlyWhatsappApi: boolean
   partial: PartialRead[]
+  /** Día de la lectura si ya no es de hoy ni de ayer; con ella no se recomienda. */
+  staleDay: string | null
   insufficient: SignalId[]
   /** El diagnóstico de Claude y su día; `null` sin revisión vigente. */
   summary: string | null
@@ -24,6 +26,10 @@ export type MaintenanceRow = {
   clientSlug: string
   mrr: number | null
   locations: MaintenanceLocation[]
+  /** Tiene varias subcuentas, aunque alguna no se haya podido leer. */
+  many: boolean
+  /** Su contacto en Lezgo Suite, de donde el equipo le escribe. */
+  chatUrl: string
   batch: LocatedFinding[]
   /** Hasta cuándo no sale otra tanda. */
   nextAt: string | null
@@ -56,12 +62,11 @@ export function signalDay(
   const { firing, insufficient } = evaluate(stats, { ...ctx, usOnly: false })
   const finding = firing.find((f) => f.condition === action.condition)
   if (finding) return { day, finding, judged: true }
-  if (insufficient.includes(action.signal)) return { day, finding: null, judged: false }
-  // Sin saber quién mandó los mensajes no se puede decir que ya automatizaron.
-  if (action.condition === "C1.automatizaciones" && stats.messages.outbound.automatic === 0) {
-    return { day, finding: null, judged: false }
-  }
-  return { day, finding: null, judged: true }
+  // Si ahora falla otra cosa de la misma entrega, esta quedó tapada, no resuelta.
+  const hidden = action.signal === "S1" && firing.some((f) => f.signal === "S1")
+  const judged =
+    !insufficient.includes(action.signal) && !hidden && canJudge(action.condition, stats, ctx)
+  return { day, finding: null, judged }
 }
 
 /**

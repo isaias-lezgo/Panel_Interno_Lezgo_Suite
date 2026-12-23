@@ -30,6 +30,9 @@ export type MessageStats = {
   /** Primera respuesta de cualquier tipo, según cuándo escribió el lead. */
   medianReplyMin: number | null
   medianOffHoursMin: number | null
+  /** Cuántas respuestas hay detrás de cada mediana; faltan en las primeras fotos. */
+  repliesInHours?: number
+  repliesOffHours?: number
   /** Lo que mandó cada usuario. `replies` son las que contestaban a un lead. */
   byUser: Record<string, { sent: number; replies: number; medianMin: number | null }>
   /** Contactos que pidieron que no les escriban. */
@@ -200,6 +203,8 @@ export function summarizeMessages(
 
   stats.medianReplyMin = median(inHours)
   stats.medianOffHoursMin = median(offHours)
+  stats.repliesInHours = inHours.length
+  stats.repliesOffHours = offHours.length
   stats.byUser = Object.fromEntries(
     [...users].map(([id, u]) => [
       id,

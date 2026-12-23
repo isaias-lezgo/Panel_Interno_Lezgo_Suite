@@ -20,7 +20,7 @@ export type FunnelStats = {
   stale21d: number
   /** En la primera etapa de su embudo y con más de 3 días ahí. */
   firstStageOld: number
-  /** La primera etapa con más leads de esos. */
+  /** La primera etapa, si todos esos están en la misma. */
   firstStageName: string | null
   /** 0 a 1, entre las asignadas. */
   topOwnerShare: number | null
@@ -70,7 +70,8 @@ export function summarizeFunnel(
     unassigned: open.length - assigned.length,
     stale21d: open.filter((o) => inStage(o) > STALE_DAYS).length,
     firstStageOld: stuckFirst.length,
-    firstStageName: topFirst ? (names.get(topFirst[0]) ?? null) : null,
+    firstStageName:
+      topFirst?.[1] === stuckFirst.length ? (names.get(topFirst[0]) ?? null) : null,
     topOwnerShare: owners[0] ? owners[0][1] / assigned.length : null,
     ownerIds: owners.map(([id]) => id),
     worstStage: topMiddle
@@ -152,15 +153,22 @@ export function summarizeContacts(contacts: GhlContact[]): ContactStats {
   }
 }
 
-export type AppointmentStats = { past: number; showed: number; noshow: number; unmarked: number }
+export type AppointmentStats = {
+  past: number
+  showed: number
+  noshow: number
+  unmarked: number
+  /** Agendadas en los próximos 30 días; falta en las primeras fotos. */
+  upcoming?: number
+}
 
 export function summarizeAppointments(events: GhlCalendarEvent[], now: number): AppointmentStats {
-  const past = events.filter(
+ const live = events.filter(
     (e) =>
       !e.deleted &&
-      Date.parse(e.startTime) < now &&
       !["cancelled", "invalid"].includes(e.appointmentStatus ?? ""),
   )
+  const past = live.filter((e) => Date.parse(e.startTime) < now)
   const count = (...statuses: string[]) =>
     past.filter((e) => statuses.includes(e.appointmentStatus ?? "")).length
   return {
@@ -168,6 +176,7 @@ export function summarizeAppointments(events: GhlCalendarEvent[], now: number): 
     showed: count("showed"),
     noshow: count("noshow"),
     unmarked: count("confirmed", "new"),
+    upcoming: live.length - past.length,
   }
 }
 

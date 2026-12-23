@@ -20,6 +20,7 @@ import { money, shortDate } from "@/lib/format"
 import { BATCH_DAYS, findingKey, type FollowUp, type LocatedFinding } from "@/lib/maintenance/batch"
 import type { MaintenanceRow } from "@/lib/maintenance/board"
 import { outcomeLabel, type Outcome } from "@/lib/maintenance/followup"
+import { ghlContactUrl } from "@/lib/ghl/urls"
 import { formatValue, SIGNALS } from "@/lib/maintenance/signals"
 import { PENDING_OWNERS } from "@/lib/pendings/owners"
 import { mexicoDay } from "@/lib/time"
@@ -67,7 +68,8 @@ export function MaintenanceClient({
   today: string
 }) {
   const [busy, start] = useTransition()
-  const many = row.locations.length > 1
+  const { many } = row
+  const urgent = row.ours.filter((f) => f.severity === "critical")
   const sent = row.followUps.filter((f) => f.action.kind === "sent")
   const dismissed = row.followUps.filter((f) => f.action.kind === "dismissed")
 
@@ -87,6 +89,27 @@ export function MaintenanceClient({
       await attempt(() => undoAction(row.clientId, batchId), "Deshecho.")
     })
 
+  const reading = row.locations.flatMap((l) => [
+    ...(l.staleDay
+      ? [`${l.name}: lectura del ${shortDate(l.staleDay)}, no se recomienda con ella.`]
+      : []),
+    ...(l.partial.length > 0
+      ? [`${many ? `${l.name}: ` : ""}Las cifras de ${l.partial.join(" y ")} salen de lo más reciente; no cupo todo.`]
+      : []),
+  ])
+  const ours = (items: LocatedFinding[], note: string | false = false) =>
+    items.length > 0 && (
+      <div className="space-y-2">
+        <h3 className="eyebrow">Nos toca a nosotros</h3>
+        <ul className="space-y-2">
+          {items.map((f) => (
+            <OursItem key={findingKey(f)} finding={f} many={many} onDismiss={() => dismiss(f)} />
+          ))}
+        </ul>
+        {note && <p className="text-xs text-muted-foreground">{note}</p>}
+      </div>
+    )
+
   return (
     <section
       aria-label={row.clientName}
@@ -103,7 +126,7 @@ export function MaintenanceClient({
           </Link>
           <span className="ml-2 text-xs font-normal text-muted-foreground">
             {many
-              ? `${row.locations.length} subcuentas`
+              ? row.locations.map((l) => l.name).join(", ")
               : row.locations[0]?.name !== row.clientName && row.locations[0]?.name}
           </span>
         </h2>
@@ -120,6 +143,10 @@ export function MaintenanceClient({
       </header>
 
       <div className="space-y-4 px-4 py-4">
+        {ours(urgent, row.batch.length > 0 && "Arréglalo antes de escribirle: puede explicar parte de lo demás.")}
+        {reading.length > 0 && (
+          <p className="text-xs text-muted-foreground">{reading.join(" ")}</p>
+        )}
         {row.batch.length > 0 && (
           <MaintenanceMessage
             // Con otra tanda se arma otro mensaje.
@@ -130,16 +157,7 @@ export function MaintenanceClient({
           />
         )}
 
-        {row.ours.length > 0 && (
-          <div className="space-y-2">
-            <h3 className="eyebrow">Nos toca a nosotros</h3>
-            <ul className="space-y-2">
-              {row.ours.map((f) => (
-                <OursItem key={findingKey(f)} finding={f} many={many} onDismiss={() => dismiss(f)} />
-              ))}
-            </ul>
-          </div>
-        )}
+        {ours(row.ours.filter((f) => !urgent.includes(f)))}
 
         {sent.length > 0 && <Sent followUps={sent} row={row} today={today} busy={busy} onUndo={undo} />}
 
@@ -312,7 +330,7 @@ function Everything({
                       {evidence.contactIds.map((id, i) => (
                         <a
                           key={id}
-                          href={`https://login.lezgosuite.com/v2/location/${f.locationId}/contacts/detail/${id}`}
+                          href={ghlContactUrl(f.locationId, id)}
                           target="_blank"
                           rel="noreferrer"
                           className="inline-flex items-center gap-1 rounded-sm underline underline-offset-2 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
@@ -341,9 +359,6 @@ function Everything({
               </p>
             )}
             {l.onlyWhatsappApi && <p>Solo escribe por WhatsApp API.</p>}
-            {l.partial.length > 0 && (
-              <p>Lectura parcial: no cupieron todos los datos de {l.partial.join(", ")}.</p>
-            )}
             {l.insufficient.length > 0 && (
               <p>
                 Sin datos suficientes para juzgar:{" "}

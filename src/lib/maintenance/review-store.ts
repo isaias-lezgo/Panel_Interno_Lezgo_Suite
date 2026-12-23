@@ -50,7 +50,15 @@ export async function buildSample(locationId: string): Promise<SampleThread[] | 
     readMessages(client, read, new Date(Date.now() - 7 * DAY).toISOString(), READ_BUDGET_MS),
     read(() => ghl.searchUsers({ companyId: LEZGO_COMPANY_ID, locationId, limit: 100 })),
   ])
-  const sample = pickSample(messages, Date.now())
+  // Con la revisión de hoy ya guardada se entrega la misma muestra: una nueva
+  // la borraría, y la cuenta no vuelve a la cola en una semana.
+  const today = mexicoDay()
+  const [saved] = await db
+    .select()
+    .from(table)
+    .where(and(eq(table.ghlLocationId, locationId), eq(table.day, today)))
+  const reviewed = saved?.reviewedAt ? saved : null
+  const sample = reviewed?.sample ?? pickSample(messages, Date.now())
   // Sin el nombre del contacto no se puede quitar: esa conversación no sale.
   const contacts = await Promise.all(
     sample.map(async (s) => {
@@ -90,7 +98,8 @@ export async function buildSample(locationId: string): Promise<SampleThread[] | 
 
   if (threads.length < sample.length / 2) return null
 
-  // Una muestra nueva deja sin efecto la revisión de ese mismo día: citaba otra.
+  const handed = threads.map(({ id, messages }) => ({ id, messages }))
+  if (reviewed) return handed
   const row = {
     sample: threads.map((t) => t.ref),
     summary: null,
@@ -101,9 +110,9 @@ export async function buildSample(locationId: string): Promise<SampleThread[] | 
   }
   await db
     .insert(table)
-    .values({ ghlLocationId: locationId, day: mexicoDay(), ...row })
+    .values({ ghlLocationId: locationId, day: today, ...row })
     .onConflictDoUpdate({ target: [table.ghlLocationId, table.day], set: row })
-  return threads.map(({ id, messages }) => ({ id, messages }))
+  return handed
 }
 
 export async function saveReview(

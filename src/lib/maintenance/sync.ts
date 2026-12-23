@@ -3,7 +3,7 @@ import "server-only"
 import { and, desc, eq, ne } from "drizzle-orm"
 
 import { db, schema } from "@/db"
-import { shiftDay, type UsageAccess } from "@/lib/clients/usage"
+import { findImports, shiftDay, type UsageAccess } from "@/lib/clients/usage"
 import { isMissingTable, type UsageSyncResult } from "@/lib/clients/usage-sync"
 import {
   ghl,
@@ -37,7 +37,7 @@ const DAY = 86_400_000
 
 const LOCATIONS_AT_ONCE = 8
 /** Una cuenta grande tarda hasta 90 s: pasado esto no se empieza otra. */
-const BUDGET_MS = 190_000
+const BUDGET_MS = 170_000
 const MESSAGE_BUDGET_MS = 90_000
 
 const MESSAGE_PAGE = 500
@@ -174,6 +174,15 @@ function accessFrom(error: GhlError): Exclude<UsageAccess, "ok"> {
   return "denied"
 }
 
+/** Una zona mal capturada haría fallar esta cuenta todas las noches. */
+function validZone(zone: string | undefined): zone is string {
+  try {
+    return Boolean(zone && new Intl.DateTimeFormat("en-US", { timeZone: zone }))
+  } catch {
+    return false
+  }
+}
+
 type Known = { day: string; reading: MaintenanceReading }
 
 /**
@@ -201,7 +210,7 @@ export async function readMaintenance(
     const contactsSince = reread > oldest ? reread : oldest
 
     const { location } = await read(() => client.getLocation(locationId))
-    const timezone = location.timezone || TIME_ZONE
+    const timezone = validZone(location.timezone) ? location.timezone : TIME_ZONE
 
     const [
       messages,
@@ -229,7 +238,8 @@ export async function readMaintenance(
               client.listCalendarEvents({
                 calendarId: c.id,
                 startTime: now - 30 * DAY,
-                endTime: now,
+                // Las que ya agendaron cuentan: el calendario sí se usa.
+                endTime: now + 30 * DAY,
               }),
             ),
           ),
@@ -255,9 +265,22 @@ export async function readMaintenance(
     const recentWon = won.list.filter(
       (o) => o.contactId && closedWithin(o, 90, now) && !closedWithin(o, 7, now),
     )
+    const contactStats = mergeContacts(
+      summarizeContacts(contacts.list).byDay,
+      base?.byDay ?? {},
+      days,
+      contactsSince,
+    )
+    // A una base importada nadie le ha escrito todavía: no son leads sin seguimiento.
+    const imported = new Set(
+      findImports(
+        Object.fromEntries(Object.entries(contactStats.byDay).map(([d, c]) => [d, c.total])),
+      ).map((i) => i.day),
+    )
     const [attempts, silences] = await Promise.all([
       Promise.all(
         followUps.list
+          .filter((c) => c.dateAdded && !imported.has(mexicoDay(c.dateAdded)))
           .slice(0, FOLLOW_SAMPLE)
           .map(async (c) => isSingleAttempt(await threadOf(client, read, c.id))),
       ),
@@ -283,12 +306,7 @@ export async function readMaintenance(
       messages: summarizeMessages(messages.messages, timezone, now),
       funnel: summarizeFunnel(open.list, pipelines.pipelines, now),
       closed: summarizeClosed(won.list, lost.list, !won.complete || !lost.complete, now),
-      contacts: mergeContacts(
-        summarizeContacts(contacts.list).byDay,
-        base?.byDay ?? {},
-        days,
-        contactsSince,
-      ),
+      contacts: contactStats,
       appointments: summarizeAppointments(events, now),
       follow: { sampled: judged.length, singleAttempt: judged.filter(Boolean).length },
       aftercare: { sampled: silences.length, silent: silences.filter(Boolean).length },

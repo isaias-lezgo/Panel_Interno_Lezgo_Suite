@@ -20,6 +20,7 @@ import {
   lezgoSuite,
   lezgoSuiteEnabled,
 } from "@/lib/ghl/lezgo-suite"
+import { ghlContactUrl } from "@/lib/ghl/urls"
 import { isLezgoStaff } from "@/lib/ghl/staff"
 import {
   byImportance,
@@ -36,7 +37,7 @@ import {
   type MaintenanceRow,
 } from "@/lib/maintenance/board"
 import { outcomeOf, type Action, type SignalDay } from "@/lib/maintenance/followup"
-import { isFresh, reviewFindings } from "@/lib/maintenance/review"
+import { isFresh, reviewDay, reviewFindings } from "@/lib/maintenance/review"
 import { criticalConditions, pickQueue } from "@/lib/maintenance/queue"
 import { evaluate, type SignalContext } from "@/lib/maintenance/signals"
 import { latestMaintenance } from "@/lib/maintenance/sync"
@@ -824,14 +825,7 @@ export async function getMaintenanceBoard(rows: ClientRow[]): Promise<Maintenanc
     const days: SignalDay[] = action.signal.startsWith("X")
       ? done
           .filter((r) => r.ghlLocationId === action.locationId)
-          .map((r) => ({
-            day: r.day,
-            judged: true,
-            finding:
-              reviewFindings(r.signals, r.sample.length, r.day).find(
-                (f) => f.condition === action.condition,
-              ) ?? null,
-          }))
+          .map((r) => reviewDay(action.condition, r))
       : history.flatMap((h) =>
           h.ghlLocationId === action.locationId && h.reading.access === "ok"
             ? [signalDay(action, h.reading, contextOf(h.ghlLocationId, h.day, false))]
@@ -849,6 +843,8 @@ export async function getMaintenanceBoard(rows: ClientRow[]): Promise<Maintenanc
       clientSlug: client.slug,
       mrr: client.mrr,
       locations: [],
+      many: usage.rows.filter((u) => u.clientId === client.id).length > 1,
+      chatUrl: ghlContactUrl(LEZGO_SUITE_LOCATION_ID, client.id),
       batch: [],
       nextAt: null,
       paragraphs: {},
@@ -858,6 +854,8 @@ export async function getMaintenanceBoard(rows: ClientRow[]): Promise<Maintenanc
       followUps: actions.filter((a) => a.clientId === client.id).map((a) => followUpOf(a.action)),
     }
     const ramp = daysBetween(client.wonAt, today) < RAMP_DAYS
+    /** Lo que se puede decir hoy: una lectura vieja no va en un mensaje. */
+    const current = new Set<string>()
     for (const location of usage.rows.filter((u) => u.clientId === client.id)) {
       const snapshot = latest.get(location.locationId)
       if (!snapshot || snapshot.reading.access !== "ok") {
@@ -895,7 +893,10 @@ export async function getMaintenanceBoard(rows: ClientRow[]): Promise<Maintenanc
           }
         }
       }
+      const stale = daysBetween(snapshot.day, today) > 1
+      if (!stale) current.add(location.locationId)
       row.locations.push({
+        staleDay: stale ? snapshot.day : null,
         id: location.locationId,
         name: location.locationName,
         onlyWhatsappApi: reading.messages.whatsappApi > 0 && reading.messages.otherChannels === 0,
@@ -906,7 +907,7 @@ export async function getMaintenanceBoard(rows: ClientRow[]): Promise<Maintenanc
       })
     }
     row.all.sort(byImportance)
-    Object.assign(row, pickBatch(row.all, row.followUps, today))
+    Object.assign(row, pickBatch(row.all.filter((f) => current.has(f.locationId)), row.followUps, today))
     const mine = row.followUps.map((f) => f.action)
     row.ours = row.all.filter((f) => f.audience === "us" && !isDismissed(f, mine, today))
     return row.locations.length > 0 || row.followUps.length > 0 ? [row] : []
@@ -957,8 +958,9 @@ export async function listReviewQueue() {
     if (u.orphaned || reading?.access !== "ok") return []
     const last = reviewed.find((r) => r.id === u.locationId)
     const ramp = daysBetween(wonAt.get(u.clientId)!, today) < RAMP_DAYS
+    // Sin la lectura de aquel día no se sabe qué es nuevo: espera su turno.
     const before =
-      last?.reading?.access === "ok" ? criticalConditions(last.reading, last.day) : []
+      last?.reading?.access === "ok" ? criticalConditions(last.reading, last.day) : null
     return {
       name: u.locationName,
       client: u.clientName,
@@ -966,7 +968,9 @@ export async function listReviewQueue() {
       reviewedDay: last?.day ?? null,
       // En arranque no se le recomienda nada, así que no se adelanta.
       newCritical:
-        !ramp && criticalConditions(reading, today).some((c) => !before.includes(c)),
+        !ramp &&
+        (!last || before !== null) &&
+        criticalConditions(reading, today).some((c) => !before?.includes(c)),
       zombie: u.usage?.status === "zombie",
       ramp,
       automatic: reading.messages.outbound.automatic,
