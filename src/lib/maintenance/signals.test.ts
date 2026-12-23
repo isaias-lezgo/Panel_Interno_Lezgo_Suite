@@ -1,0 +1,176 @@
+import { describe, expect, it } from "vitest"
+
+import { shiftDay } from "@/lib/clients/usage"
+
+import type { MaintenanceStats } from "./reading"
+import { evaluate, formatValue, SIGNALS, type SignalContext, type SignalId } from "./signals"
+
+const today = "2026-12-22"
+const ctx: SignalContext = { usOnly: false, dnd30DaysAgo: 0, implementations: [], today }
+
+/** `n` contactos por día en los 30 días previos, todos con origen y oportunidad. */
+const days = (n: number, over: (i: number) => object = () => ({})) =>
+  Object.fromEntries(
+    Array.from({ length: 30 }, (_, i) => [
+      shiftDay(today, -(i + 1)),
+      { total: n, withoutOpportunity: 0, sources: { Facebook: n / 2, Google: n / 2 }, ...over(i) },
+    ]),
+  )
+
+/** Una cuenta sana y con base de sobra. */
+const healthy = (): MaintenanceStats => ({
+  partial: [],
+  timezone: "America/Mexico_City",
+  messages: {
+    outbound: { person: 100, automatic: 100, unknown: 0 },
+    whatsappApi: 200, otherChannels: 0,
+    failed: { meta: 0, invalid: 0, other: 0 },
+    inbound: 100, inboundOffHours: 40,
+    waiting: 100, unanswered24h: 0, medianReplyMin: 5, medianOffHoursMin: 10,
+    byUser: {
+      u1: { sent: 50, replies: 20, medianMin: 10 },
+      u2: { sent: 50, replies: 20, medianMin: 10 },
+    },
+    optOutContacts: 0, writers: 100,
+  },
+  funnel: {
+    open: 100, unassigned: 0, stale21d: 0, firstStageOld: 0, firstStageName: "Lead recibido",
+    topOwnerShare: 0.5, ownerIds: ["u1", "u2", "u3"],
+    worstStage: { name: "Visita", count: 10, medianDays: 5 },
+    maxStages: 7, usedStages: 7, totalStages: 7,
+  },
+  closed: { won: 20, lost: 20, wonNoValue: 0, lostNoReason: 0, truncated: false },
+  contacts: { recent: 300, withoutOpportunity: 0, byDay: days(10) },
+  appointments: { past: 20, showed: 20, noshow: 0, unmarked: 0 },
+  follow: { sampled: 20, singleAttempt: 0 },
+  aftercare: { sampled: 20, silent: 0 },
+  userIds: ["u1", "u2", "u3"],
+  dormant: 0,
+  dnd: 0,
+})
+
+type Patch = (r: MaintenanceStats) => void
+const run = (patch: Patch, extra: Partial<SignalContext> = {}) => {
+  const r = healthy()
+  patch(r)
+  return evaluate(r, { ...ctx, ...extra })
+}
+const found = (e: ReturnType<typeof evaluate>, id: SignalId) => e.findings.find((f) => f.signal === id)
+
+it("una cuenta sana no tiene hallazgos y el catálogo tiene las 29", () => {
+  expect(evaluate(healthy(), ctx).findings).toEqual([])
+  expect(Object.keys(SIGNALS)).toHaveLength(29)
+})
+
+const bot = (doneItems: string[] = []) => ({ name: "Bot de ventas", stage: "live", updatedAt: "2026-11-01", doneItems })
+
+/** Señal, justo por debajo, en el umbral, sin base (o `null` si no la pide). */
+const cases: [SignalId, Patch, Patch, Patch | null, Partial<SignalContext>?][] = [
+  ["E1", (r) => { r.funnel.firstStageOld = 59 }, (r) => { r.funnel.firstStageOld = 60 }, (r) => { r.funnel.open = 19 }],
+  ["E2", (r) => { r.funnel.stale21d = 49 }, (r) => { r.funnel.stale21d = 50 }, (r) => { r.funnel.open = 19 }],
+  ["E3", (r) => { r.closed.wonNoValue = 15 }, (r) => { r.closed.wonNoValue = 16 }, (r) => { r.closed = { ...r.closed, won: 0, lost: 0, truncated: true } }],
+  ["E4", (r) => { r.contacts.byDay = days(10, () => ({ withoutOpportunity: 3 })) }, (r) => { r.contacts.byDay = days(10, () => ({ withoutOpportunity: 4 })) }, (r) => { r.contacts.byDay = {} }],
+  ["E5", (r) => { r.funnel.worstStage = { name: "Visita", count: 40, medianDays: 14 } }, (r) => { r.funnel.worstStage = { name: "Visita", count: 40, medianDays: 15 } }, (r) => { r.funnel.open = 19 }],
+  ["E6", (r) => { r.closed.lostNoReason = 7 }, (r) => { r.closed.lostNoReason = 8 }, (r) => { r.closed.lost = 9 }],
+  ["E7", (r) => { r.funnel.maxStages = 12 }, (r) => { r.funnel.maxStages = 13 }, (r) => { r.funnel.open = 19 }],
+  ["R1", (r) => { r.messages.unanswered24h = 19 }, (r) => { r.messages.unanswered24h = 20 }, (r) => { r.messages.waiting = 14 }],
+  ["R2", (r) => { r.messages.medianOffHoursMin = 180 }, (r) => { r.messages.medianOffHoursMin = 181 }, (r) => { r.messages.inbound = 29 }],
+  ["R3", (r) => { r.messages.outbound = { person: 11, automatic: 89, unknown: 0 } }, (r) => { r.messages.outbound = { person: 10, automatic: 90, unknown: 0 } }, (r) => { r.messages.outbound = { person: 0, automatic: 60, unknown: 40 } }],
+  ["R4", (r) => { r.follow.singleAttempt = 11 }, (r) => { r.follow.singleAttempt = 12 }, (r) => { r.follow.sampled = 9 }],
+  ["T1", (r) => { r.funnel.unassigned = 29 }, (r) => { r.funnel.unassigned = 30 }, (r) => { r.funnel.open = 19 }],
+  ["T2", (r) => { r.userIds = ["u1", "u2", "z"] }, (r) => { r.userIds = ["u1", "u2", "y", "z"] }, (r) => { r.userIds = ["y", "z"] }],
+  ["T3", (r) => { r.messages.byUser.u1.medianMin = 60 }, (r) => { r.messages.byUser.u1.medianMin = 61 }, (r) => { r.messages.byUser.u1.replies = 9 }],
+  ["C1", (r) => { r.appointments.past = 1 }, (r) => { r.appointments.past = 0 }, null],
+  ["C2", (r) => { r.appointments.showed = 15; r.appointments.noshow = 5 }, (r) => { r.appointments.showed = 14; r.appointments.noshow = 6 }, (r) => { r.appointments.showed = 9 }],
+  ["C3", (r) => { r.appointments.unmarked = 9 }, (r) => { r.appointments.unmarked = 10 }, (r) => { r.appointments.past = 4 }],
+  ["L1", (r) => { r.contacts.byDay = days(10, () => ({ sources: { sin_origen: 3, Facebook: 7 } })) }, (r) => { r.contacts.byDay = days(10, () => ({ sources: { sin_origen: 4, Facebook: 6 } })) }, (r) => { r.contacts.byDay = {} }],
+  ["L2", (r) => { r.contacts.byDay = days(10, (i) => ({ sources: { Google: 5, ...(i === 0 || i > 6 ? { Facebook: 5 } : {}) } })) }, (r) => { r.contacts.byDay = days(10, (i) => ({ sources: { Google: 5, ...(i > 6 ? { Facebook: 5 } : {}) } })) }, (r) => { r.contacts.byDay = {} }],
+  ["B1", (r) => { r.dormant = 199 }, (r) => { r.dormant = 200 }, null],
+  ["B2", (r) => { r.dnd = 9 }, (r) => { r.dnd = 10 }, (r) => { r.messages.writers = 29 }],
+  ["B3", (r) => { r.aftercare.silent = 11 }, (r) => { r.aftercare.silent = 12 }, (r) => { r.aftercare.sampled = 4 }],
+  ["S1", (r) => { r.messages.failed.meta = 9 }, (r) => { r.messages.failed.meta = 10 }, null],
+  ["S2", () => {}, (r) => { r.messages.outbound.automatic = 0 }, null, { implementations: [bot()] }],
+]
+
+describe.each(cases)("%s", (id, under, at, none, extra) => {
+  it("no sale por debajo del umbral", () => expect(found(run(under, extra), id)).toBeUndefined())
+  it("sale en el umbral, con su cifra puesta", () => {
+    const f = found(run(at, extra), id)
+    expect(f).toBeDefined()
+    expect(f!.text).not.toContain("{cifra}")
+    expect(f!.condition.startsWith(id)).toBe(true)
+  })
+  it.runIf(none)("sin base dice que no se puede juzgar", () => {
+    const e = run(none!, { ...extra, dnd30DaysAgo: id === "B2" ? null : 0 })
+    expect(found(e, id)).toBeUndefined()
+    expect(e.insufficient).toContain(id)
+  })
+})
+
+it("cubre las 24 de reglas", () => expect(cases).toHaveLength(24))
+
+describe("relaciones entre señales", () => {
+  it("si los leads no entran al embudo, el embudo no se juzga", () => {
+    const e = run((r) => {
+      r.contacts.byDay = days(10, () => ({ withoutOpportunity: 9 }))
+      r.funnel.firstStageOld = 90
+      r.funnel.stale21d = 90
+    })
+    expect(found(e, "E4")?.severity).toBe("critical")
+    expect(found(e, "E1")).toBeUndefined()
+    expect(e.insufficient).toEqual(expect.arrayContaining(["E1", "E2", "E5", "E7"]))
+  })
+
+  it("con dos condiciones sale una sola, la más grave", () => {
+    const e = run((r) => { r.messages.unanswered24h = 25; r.messages.medianReplyMin = 300 })
+    const r1 = e.findings.filter((f) => f.signal === "R1")
+    expect(r1).toHaveLength(1)
+    expect(r1[0]).toMatchObject({ condition: "R1.mediana", severity: "critical" })
+  })
+
+  it("sin ningún cierre, E3 lo dice y B3 no se juzga", () => {
+    const e = run((r) => { r.closed = { won: 0, lost: 0, wonNoValue: 0, lostNoReason: 0, truncated: false } })
+    expect(found(e, "E3")).toMatchObject({ condition: "E3.sin_cierres", better: "zero" })
+    expect(e.insufficient).toContain("B3")
+  })
+
+  it("una importación no cuenta como leads sin oportunidad", () => {
+    const e = run((r) => {
+      r.contacts.byDay = { ...days(10), "2026-12-10": { total: 1600, withoutOpportunity: 1600, sources: { sin_origen: 1600 } } }
+    })
+    expect(found(e, "E4")).toBeUndefined()
+    expect(found(e, "L1")).toBeUndefined()
+  })
+
+  it("si todos los orígenes cayeron, no se apagó uno", () => {
+    const e = run((r) => { r.contacts.byDay = days(10, (i) => (i > 6 ? {} : { total: 0, sources: {} })) })
+    expect(found(e, "L2")).toBeUndefined()
+  })
+
+  it("a una zombi o en arranque solo se le ve lo que nos toca", () => {
+    const e = run(
+      (r) => { r.funnel.firstStageOld = 90; r.messages.outbound.automatic = 0 },
+      { usOnly: true, implementations: [bot()] },
+    )
+    expect(e.findings.map((f) => f.signal)).toEqual(["S2"])
+  })
+
+  it("lo entregado hace menos de 30 días todavía no se juzga", () => {
+    const e = run((r) => { r.messages.outbound.automatic = 0 }, {
+      implementations: [{ ...bot(), updatedAt: "2026-12-10" }],
+    })
+    expect(e.insufficient).toContain("S2")
+  })
+
+  it("un fallo sin motivo conocido nos toca a nosotros", () => {
+    expect(found(run((r) => { r.messages.failed.other = 50 }), "S1")).toMatchObject({ audience: "us", severity: "critical" })
+    expect(found(run((r) => { r.messages.failed.meta = 50 }), "S1")?.audience).toBe("client")
+  })
+})
+
+it.each([
+  [82.4, "percent", "82%"], [45, "minutes", "45 min"], [200, "minutes", "3 h"],
+  [4320, "minutes", "3 días"], [1857, "count", "1,857"],
+] as const)("formatValue %s %s", (value, format, text) =>
+  expect(formatValue({ value, format })).toBe(text),
+)

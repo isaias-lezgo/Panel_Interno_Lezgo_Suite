@@ -1,0 +1,200 @@
+import type { GhlMessage } from "@/lib/ghl/client"
+import { plain } from "@/lib/mcp/answer"
+
+/**
+ * Los mensajes de una semana, en números. De aquí no sale ningún texto: lo que
+ * se guarda en Neon son conteos y medianas.
+ */
+
+export type Sender = "lead" | "person" | "automatic" | "unknown"
+
+export type MessageStats = {
+  outbound: { person: number; automatic: number; unknown: number }
+  /** Salientes por la API oficial de WhatsApp. */
+  whatsappApi: number
+  /** Salientes por cualquier otro canal, incluido el WhatsApp por QR. */
+  otherChannels: number
+  failed: { meta: number; invalid: number; other: number }
+  inbound: number
+  inboundOffHours: number
+  /** Conversaciones que esperaban respuesta y ya se sabe si llegó en 24 h. */
+  waiting: number
+  unanswered24h: number
+  /** Primera respuesta de cualquier tipo, según cuándo escribió el lead. */
+  medianReplyMin: number | null
+  medianOffHoursMin: number | null
+  /** Lo que mandó cada usuario. `replies` son las que contestaban a un lead. */
+  byUser: Record<string, { sent: number; replies: number; medianMin: number | null }>
+  /** Contactos que pidieron que no les escriban. */
+  optOutContacts: number
+  /** Contactos que escribieron. */
+  writers: number
+}
+
+const DAY = 86_400_000
+
+/**
+ * `workflow` y `ai` son automáticos aunque traigan `userId`. `app` o `api` sin
+ * usuario es ambiguo: puede ser el celular ligado a WhatsApp o un bot externo.
+ */
+export function senderOf(m: GhlMessage): Sender {
+  if (m.direction === "inbound") return "lead"
+  if (["workflow", "ai", "campaign", "bulk_actions"].includes(m.source ?? "")) return "automatic"
+  return m.userId ? "person" : "unknown"
+}
+
+const CLOSING =
+  /^(ok(ay|ey|is)?|va+|vale|sale|listo|perfecto|excelente|enterad[oa]|de acuerdo|(muy |esta )?bien|(muchas |mil )?gracias|muy amable|igualmente|buen(as|os)? (dias?|tardes?|noches?)|saludos|hasta luego|bye|y|a ti|a usted)$/
+
+/** "Gracias", "ok" o un emoji: no esperan que nadie conteste. */
+export function isClosing(body: string | undefined): boolean {
+  if (body === undefined) return false
+  // Una pregunta abierta con saludo sí espera, y un saludo solo también.
+  const parts = plain(body)
+    .split(/[^a-z0-9ñ ?¿]+/)
+    .map((p) => p.trim())
+    .filter(Boolean)
+  if (parts.length === 0) return /\p{Extended_Pictographic}/u.test(body)
+  return parts.every((p) => CLOSING.test(p)) && !parts.every((p) => /^buen/.test(p))
+}
+
+const OPT_OUT =
+  /\bno me (escriban|escribas|manden|mandes|contacten|contactes|llamen|marquen|molesten|envien)\b|\bdej(en|a|e) de (escribir|mandar|molestar|enviar|contactar)|\bdar(me)? de baja\b|\bd(en|a|e)me de baja\b|\bya no (quiero|me interesa) recibir\b|\bquit(en|a)me de (la|su) lista\b/
+
+export const isOptOut = (body: string | undefined) => OPT_OUT.test(plain(body ?? ""))
+
+const formatters = new Map<string, Intl.DateTimeFormat>()
+
+/** Lunes a viernes de 9 a 19 y sábado de 9 a 14, en la zona de la subcuenta. */
+export function isBusinessTime(at: string, timezone: string): boolean {
+  let format = formatters.get(timezone)
+  if (!format) {
+    format = new Intl.DateTimeFormat("en-US", {
+      timeZone: timezone,
+      weekday: "short",
+      hour: "2-digit",
+      hourCycle: "h23",
+    })
+    formatters.set(timezone, format)
+  }
+  const parts = format.formatToParts(new Date(at))
+  const day = parts.find((p) => p.type === "weekday")?.value
+  const hour = Number(parts.find((p) => p.type === "hour")?.value)
+  if (day === "Sun") return false
+  return hour >= 9 && hour < (day === "Sat" ? 14 : 19)
+}
+
+/** La del medio; con cantidad par, el promedio de las dos. `null` sin datos. */
+export function median(values: number[]): number | null {
+  if (values.length === 0) return null
+  const sorted = [...values].sort((a, b) => a - b)
+  const half = sorted.length >> 1
+  return sorted.length % 2 ? sorted[half] : (sorted[half - 1] + sorted[half]) / 2
+}
+
+function failureKind(error: unknown): keyof MessageStats["failed"] {
+  const text = plain(typeof error === "string" ? error : (JSON.stringify(error) ?? ""))
+  if (/healthy ecosystem|part of an experiment/.test(text)) return "meta"
+  if (/active whatsapp account|no phone number|invalid (phone|number)|not a valid/.test(text)) {
+    return "invalid"
+  }
+  return "other"
+}
+
+export function summarizeMessages(
+  messages: GhlMessage[],
+  timezone: string,
+  now: number,
+): MessageStats {
+  const stats: MessageStats = {
+    outbound: { person: 0, automatic: 0, unknown: 0 },
+    whatsappApi: 0,
+    otherChannels: 0,
+    failed: { meta: 0, invalid: 0, other: 0 },
+    inbound: 0,
+    inboundOffHours: 0,
+    waiting: 0,
+    unanswered24h: 0,
+    medianReplyMin: null,
+    medianOffHoursMin: null,
+    byUser: {},
+    optOutContacts: 0,
+    writers: 0,
+  }
+  const writers = new Set<string>()
+  const optOuts = new Set<string>()
+  const threads = new Map<string, GhlMessage[]>()
+
+  for (const m of messages) {
+    const thread = m.conversationId ?? m.contactId ?? m.id
+    const seen = threads.get(thread)
+    if (seen) seen.push(m)
+    else threads.set(thread, [m])
+    if (m.direction === "inbound") {
+      stats.inbound++
+      if (!isBusinessTime(m.dateAdded, timezone)) stats.inboundOffHours++
+      const who = m.contactId ?? thread
+      writers.add(who)
+      if (isOptOut(m.body)) optOuts.add(who)
+      continue
+    }
+    stats.outbound[senderOf(m) as "person" | "automatic" | "unknown"]++
+    if (m.messageType === "TYPE_WHATSAPP") stats.whatsappApi++
+    else stats.otherChannels++
+    if (m.status === "failed") stats.failed[failureKind(m.error)]++
+  }
+
+  const inHours: number[] = []
+  const offHours: number[] = []
+  const users = new Map<string, { sent: number; waits: number[] }>()
+
+  for (const thread of threads.values()) {
+    const ordered = [...thread].sort((a, b) => a.dateAdded.localeCompare(b.dateAdded))
+    /** Desde cuándo espera el lead: a cualquiera, y a una persona. */
+    let anyone: string | null = null
+    let person: string | null = null
+    let decided = false
+    let missed = false
+
+    for (const m of ordered) {
+      const at = Date.parse(m.dateAdded)
+      if (m.direction === "inbound") {
+        if (isClosing(m.body)) continue
+        anyone ??= m.dateAdded
+        person ??= m.dateAdded
+        continue
+      }
+      if (m.status === "failed") continue
+      if (anyone) {
+        const wait = at - Date.parse(anyone)
+        ;(isBusinessTime(anyone, timezone) ? inHours : offHours).push(wait / 60_000)
+        decided = true
+        if (wait > DAY) missed = true
+        anyone = null
+      }
+      if (senderOf(m) === "person" && m.userId) {
+        const user = users.get(m.userId) ?? { sent: 0, waits: [] }
+        user.sent++
+        if (person) user.waits.push((at - Date.parse(person)) / 60_000)
+        person = null
+        users.set(m.userId, user)
+      }
+    }
+    // Lo que entró hace menos de un día todavía se puede contestar a tiempo.
+    if (anyone && now - Date.parse(anyone) >= DAY) decided = missed = true
+    if (decided) stats.waiting++
+    if (missed) stats.unanswered24h++
+  }
+
+  stats.medianReplyMin = median(inHours)
+  stats.medianOffHoursMin = median(offHours)
+  stats.byUser = Object.fromEntries(
+    [...users].map(([id, u]) => [
+      id,
+      { sent: u.sent, replies: u.waits.length, medianMin: median(u.waits) },
+    ]),
+  )
+  stats.writers = writers.size
+  stats.optOutContacts = optOuts.size
+  return stats
+}

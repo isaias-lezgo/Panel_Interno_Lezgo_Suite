@@ -1,0 +1,707 @@
+import { findImports, shiftDay } from "@/lib/clients/usage"
+import { plain } from "@/lib/mcp/answer"
+
+import { NO_SOURCE } from "./crm"
+import { median } from "./messages"
+import type { MaintenanceStats } from "./reading"
+
+/**
+ * Qué hace mal una cuenta. En Neon vive la lectura (`MaintenanceStats`); los
+ * hallazgos se deducen aquí cada vez que se muestran, así que mover un umbral
+ * no pide volver a leer GHL.
+ */
+
+export const LIMITS = {
+  E1: { base: 20, warn: 0.6, critical: 0.8 },
+  E2: { base: 20, warn: 0.5 },
+  E3: { base: 20, wonBase: 5, noValue: 0.8 },
+  E4: { base: 20, warn: 0.4, critical: 0.8 },
+  E5: { base: 20, warn: 0.4, days: 14 },
+  E6: { base: 10, warn: 0.4 },
+  E7: { base: 20, stages: 12, unused: 0.4 },
+  R1: { base: 15, warnMin: 60, criticalMin: 240, warn: 0.2, critical: 0.4 },
+  R2: { base: 30, share: 0.3, minutes: 180 },
+  R3: { base: 50, warn: 0.9, unknown: 0.3 },
+  R4: { base: 10, warn: 0.6 },
+  T1: { base: 20, unassigned: 0.3, top: 0.8, users: 3 },
+  T2: { users: 3, warn: 0.5 },
+  T3: { replies: 10, times: 3, minutes: 60 },
+  C1: { outbound: 30 },
+  C2: { base: 10, warn: 0.3 },
+  C3: { base: 5, warn: 0.5 },
+  L1: { base: 20, warn: 0.4 },
+  L2: { before: 20, rest: 0.7 },
+  B1: { warn: 200 },
+  B2: { dnd: 10, base: 30, share: 0.03 },
+  B3: { base: 5, warn: 0.6 },
+  S1: { count: 5, warn: 0.05, critical: 0.2 },
+  S2: { days: 30 },
+} as const
+
+export type SignalId =
+  | "E1" | "E2" | "E3" | "E4" | "E5" | "E6" | "E7"
+  | "R1" | "R2" | "R3" | "R4"
+  | "T1" | "T2" | "T3"
+  | "C1" | "C2" | "C3"
+  | "L1" | "L2"
+  | "B1" | "B2" | "B3"
+  | "S1" | "S2"
+  | "X1" | "X2" | "X3" | "X4" | "X5"
+
+export type SignalInfo = {
+  title: string
+  /** Puntos: 3 = se pierden ventas hoy, 2 = se escapan leads, 1 = orden y datos. */
+  tier: 1 | 2 | 3
+  /** Dos señales con la misma solución no van en la misma tanda. */
+  solution: string
+  rule: string
+}
+
+/** En orden de importancia: así se desempata dentro de un nivel. */
+export const SIGNALS: Record<SignalId, SignalInfo> = {
+  X2: { title: "Leads calientes ignorados", tier: 3, solution: "X2", rule: "Claude encontró al menos 2 conversaciones con precio, crédito o visita sin respuesta" },
+  R1: { title: "Tardan o no responden", tier: 3, solution: "bot", rule: "En 7 días: mediana de respuesta de más de 1 h en horario hábil, o 20% de las conversaciones sin respuesta en 24 h" },
+  S1: { title: "Mensajes fallidos", tier: 3, solution: "S1", rule: "5% o más de lo enviado en 7 días no se entregó" },
+  R4: { title: "Un solo intento de contacto", tier: 3, solution: "seguimiento", rule: "De los leads de hace 8 a 21 días que no contestaron, a 60% o más se les escribió un solo día" },
+  R2: { title: "Sin respuesta fuera de horario", tier: 3, solution: "bot", rule: "30% o más de los mensajes llega fuera de horario y espera más de 3 h" },
+  L2: { title: "Un origen se apagó", tier: 3, solution: "L2", rule: "Un origen que traía 20 leads o más lleva 7 días en cero y los demás siguen igual" },
+  T1: { title: "Leads sin asesor o en uno solo", tier: 3, solution: "T1", rule: "30% o más sin asesor, o 80% o más en una sola persona" },
+  E4: { title: "Contactos sin oportunidad", tier: 2, solution: "E4", rule: "40% o más de los contactos de 30 días no tiene oportunidad" },
+  E1: { title: "Leads amontonados en la primera etapa", tier: 2, solution: "embudo", rule: "60% o más de los leads abiertos lleva más de 3 días en la primera etapa" },
+  X1: { title: "Se llevan al lead a su celular", tier: 2, solution: "X1", rule: "Claude encontró al menos 3 conversaciones que siguieron por fuera" },
+  X5: { title: "Respuestas que cierran la plática", tier: 2, solution: "equipo", rule: "Claude encontró al menos 3 respuestas sin siguiente paso" },
+  E2: { title: "Leads estancados", tier: 2, solution: "embudo", rule: "50% o más de los leads abiertos lleva más de 21 días en la misma etapa" },
+  E5: { title: "Una etapa atora el embudo", tier: 2, solution: "embudo", rule: "Una etapa intermedia junta 40% o más de los leads, con más de 14 días ahí" },
+  T3: { title: "Un asesor rezagado", tier: 2, solution: "equipo", rule: "Un asesor tarda el triple que los demás y más de 1 h" },
+  X3: { title: "Las mismas preguntas a mano", tier: 2, solution: "bot", rule: "Claude encontró la misma pregunta en al menos 4 conversaciones" },
+  X4: { title: "El bot no suelta", tier: 2, solution: "X4", rule: "Claude encontró al menos 2 leads que pidieron una persona y siguió el bot" },
+  C2: { title: "Muchas inasistencias", tier: 2, solution: "citas", rule: "30% o más de las citas marcadas no llegó" },
+  T2: { title: "Usuarios sin actividad", tier: 2, solution: "equipo", rule: "La mitad o más de los usuarios no tiene leads ni mensajes" },
+  C1: { title: "No usan calendarios o automatizaciones", tier: 2, solution: "C1", rule: "Ninguna cita en 30 días, o ningún mensaje automático en 7" },
+  B1: { title: "Base dormida", tier: 2, solution: "seguimiento", rule: "200 contactos o más sin actividad en 90 días" },
+  S2: { title: "Pagaron algo que no usan", tier: 2, solution: "S2", rule: "Algo entregado hace más de 30 días sin rastro en los últimos 7" },
+  E3: { title: "No cierran oportunidades", tier: 1, solution: "cierre", rule: "Ninguna ganada ni perdida en 90 días, o 80% o más de las ganadas sin monto" },
+  E6: { title: "Perdidos sin motivo", tier: 1, solution: "cierre", rule: "40% o más de las perdidas en 90 días no tiene motivo" },
+  L1: { title: "Leads sin origen", tier: 1, solution: "L1", rule: "40% o más de los contactos de 30 días no dice de dónde vino" },
+  C3: { title: "Citas sin resultado", tier: 1, solution: "citas", rule: "En la mitad o más de las citas pasadas nadie marcó si llegó" },
+  R3: { title: "Casi todo es automático", tier: 1, solution: "R3", rule: "90% o más de lo que envían es automático" },
+  B2: { title: "Piden no ser contactados", tier: 1, solution: "B2", rule: "10 bajas más en 30 días, o 3% o más de quienes escribieron lo pide" },
+  B3: { title: "Ganados sin postventa", tier: 1, solution: "B3", rule: "A 60% o más de los ganados nadie les volvió a escribir" },
+  E7: { title: "Embudo mal armado", tier: 1, solution: "embudo", rule: "Más de 12 etapas, o 40% o más sin usar" },
+}
+
+export type Finding = {
+  signal: SignalId
+  /** Estable: con ella se compara un envío contra la lectura de semanas después. */
+  condition: string
+  severity: "critical" | "warn"
+  value: number
+  format: "percent" | "minutes" | "count"
+  /** Hacia dónde mejora. `zero`: solo se resuelve o sigue igual. */
+  better: "down" | "zero"
+  /** Sobre cuántos se midió. */
+  base: number
+  /** Para el equipo. */
+  text: string
+  /** Para el cliente, con `{cifra}`. Es el texto base si Claude no escribió uno. */
+  paragraph: string
+  /** `us`: nos toca a nosotros y no genera mensaje. */
+  audience: "client" | "us"
+}
+
+export type SignalContext = {
+  /** Zombi o en arranque: a esa cuenta no se le pide ordenar su embudo. */
+  usOnly: boolean
+  /** Contactos con `dnd` hace 30 días; `null` si no hay foto. */
+  dnd30DaysAgo: number | null
+  implementations: { name: string; stage: string; updatedAt: string; doneItems: string[] }[]
+  /** Día de la lectura, en GMT-6. */
+  today: string
+}
+
+export type Evaluation = {
+  findings: Finding[]
+  /** Señales que no se pudieron juzgar, que no es lo mismo que ir bien. */
+  insufficient: SignalId[]
+}
+
+export function formatValue({ value, format }: Pick<Finding, "value" | "format">): string {
+  if (format === "percent") return `${Math.round(value)}%`
+  if (format === "count") return Math.round(value).toLocaleString("es-MX")
+  if (value < 60) return `${Math.round(value)} min`
+  if (value < 48 * 60) return `${Math.floor(value / 60)} h`
+  return `${Math.floor(value / 1440)} días`
+}
+
+type Draft = Partial<Finding> &
+  Pick<Finding, "condition" | "value" | "format" | "base" | "paragraph"> & {
+    /** Con `{cifra}`, igual que el párrafo. */
+    text: string
+  }
+
+const make = (d: Draft): Finding => ({
+  severity: "warn",
+  better: "down",
+  audience: "client",
+  ...d,
+  signal: d.condition.split(".")[0] as SignalId,
+  text: d.text.replace("{cifra}", formatValue(d)),
+})
+
+const pct = (part: number, whole: number) => (whole > 0 ? (part / whole) * 100 : 0)
+const level = (share: number, critical: number) =>
+  share >= critical ? ("critical" as const) : ("warn" as const)
+
+/** Lo que devuelve cada regla: hallazgos, nada, o "no se puede juzgar". */
+type Verdict = (Finding | false)[] | "insufficient"
+
+const AUTOMATION = /\b(bot|bots|ia|ai|chatbot|agente|automatizacion(es)?|workflows?)\b/
+
+export function evaluate(r: MaintenanceStats, ctx: SignalContext): Evaluation {
+  const { funnel, closed, appointments: citas, messages: m } = r
+  const L = LIMITS
+  const sent = m.outbound.person + m.outbound.automatic + m.outbound.unknown
+  const unknownShare = sent > 0 ? m.outbound.unknown / sent : 0
+
+  // Un día de importación no son leads: ni su origen ni su embudo dicen nada.
+  const totals = Object.fromEntries(
+    Object.entries(r.contacts.byDay).map(([day, d]) => [day, d.total]),
+  )
+  const imported = new Set(findImports(totals).map((i) => i.day))
+  const days = Object.entries(r.contacts.byDay).filter(([day]) => !imported.has(day))
+  const contacts = days.reduce((s, [, d]) => s + d.total, 0)
+  const orphans = days.reduce((s, [, d]) => s + d.withoutOpportunity, 0)
+  const noSource = days.reduce((s, [, d]) => s + (d.sources[NO_SOURCE] ?? 0), 0)
+
+  const e4 = pct(orphans, contacts)
+  /** Si los leads no entran al embudo, el embudo no los representa. */
+  const blindFunnel = contacts >= L.E4.base && e4 >= L.E4.critical * 100
+  const funnelBase = (base: number) => !blindFunnel && funnel.open >= base
+  const noClosings = closed.won + closed.lost === 0
+
+  const rules: Partial<Record<SignalId, () => Verdict>> = {
+    E1: () => {
+      if (!funnelBase(L.E1.base)) return "insufficient"
+      const share = pct(funnel.firstStageOld, funnel.open)
+      const stage = funnel.firstStageName ?? "la primera etapa"
+      return [
+        share >= L.E1.warn * 100 &&
+          make({
+            condition: "E1",
+            severity: level(share, L.E1.critical * 100),
+            value: share,
+            format: "percent",
+            base: funnel.open,
+            text: `{cifra} de sus leads abiertos siguen en "${stage}"`,
+            paragraph: `El {cifra} de tus leads abiertos sigue en "${stage}". Si tus asesores los mueven de etapa, vas a ver dónde se te caen las ventas.`,
+          }),
+      ]
+    },
+    E2: () => {
+      if (!funnelBase(L.E2.base)) return "insufficient"
+      const share = pct(funnel.stale21d, funnel.open)
+      return [
+        share >= L.E2.warn * 100 &&
+          make({
+            condition: "E2",
+            value: share,
+            format: "percent",
+            base: funnel.open,
+            text: "{cifra} de sus leads abiertos llevan más de 21 días en la misma etapa",
+            paragraph:
+              "El {cifra} de tus leads abiertos lleva más de 3 semanas sin moverse. Conviene depurarlos o darles un seguimiento automático.",
+          }),
+      ]
+    },
+    E3: () => {
+      if (funnel.open < L.E3.base && noClosings) return "insufficient"
+      if (noClosings) {
+        if (closed.truncated) return "insufficient"
+        return [
+          make({
+            condition: "E3.sin_cierres",
+            value: 0,
+            format: "count",
+            better: "zero",
+            base: funnel.open,
+            text: "Ninguna oportunidad ganada ni perdida en 90 días",
+            paragraph:
+              "En los últimos 3 meses no se marcó ninguna venta ganada ni perdida. Si las marcan, vas a saber cuánto vendes y qué te funciona.",
+          }),
+        ]
+      }
+      const share = pct(closed.wonNoValue, closed.won)
+      return [
+        closed.won >= L.E3.wonBase &&
+          share >= L.E3.noValue * 100 &&
+          make({
+            condition: "E3.sin_monto",
+            value: share,
+            format: "percent",
+            base: closed.won,
+            text: "{cifra} de sus ganadas no tienen monto",
+            paragraph:
+              "El {cifra} de tus ventas ganadas no tiene monto. Con el monto, tu tablero te dice cuánto vendiste y de dónde vino.",
+          }),
+      ]
+    },
+    E4: () =>
+      contacts < L.E4.base
+        ? "insufficient"
+        : [
+            e4 >= L.E4.warn * 100 &&
+              make({
+                condition: "E4",
+                severity: level(e4, L.E4.critical * 100),
+                value: e4,
+                format: "percent",
+                base: contacts,
+                text: "{cifra} de sus contactos de 30 días no tienen oportunidad",
+                paragraph:
+                  "El {cifra} de tus contactos nuevos no llega a tu embudo, así que nadie les da seguimiento ahí. Se puede dejar automático para que entren solos.",
+              }),
+          ],
+    E5: () => {
+      if (!funnelBase(L.E5.base)) return "insufficient"
+      const stage = funnel.worstStage
+      const share = stage ? pct(stage.count, funnel.open) : 0
+      return [
+        stage !== null &&
+          share >= L.E5.warn * 100 &&
+          stage.medianDays > L.E5.days &&
+          make({
+            condition: "E5",
+            value: share,
+            format: "percent",
+            base: funnel.open,
+            text: `{cifra} de sus leads se atoran en "${stage.name}", con ${stage.medianDays} días ahí`,
+            paragraph: `El {cifra} de tus leads abiertos está detenido en "${stage.name}". Vale la pena revisar qué les falta para pasar al siguiente paso.`,
+          }),
+      ]
+    },
+    E6: () => {
+      if (closed.lost < L.E6.base) return "insufficient"
+      const share = pct(closed.lostNoReason, closed.lost)
+      return [
+        share >= L.E6.warn * 100 &&
+          make({
+            condition: "E6",
+            value: share,
+            format: "percent",
+            base: closed.lost,
+            text: "{cifra} de sus perdidas no tienen motivo",
+            paragraph:
+              "El {cifra} de tus oportunidades perdidas no dice por qué se perdió. Con el motivo vas a saber qué corregir.",
+          }),
+      ]
+    },
+    E7: () => {
+      if (!funnelBase(L.E7.base)) return "insufficient"
+      const unused = pct(funnel.totalStages - funnel.usedStages, funnel.totalStages)
+      return [
+        unused >= L.E7.unused * 100 &&
+          make({
+            condition: "E7.sin_uso",
+            value: unused,
+            format: "percent",
+            base: funnel.totalStages,
+            text: "{cifra} de las etapas de su embudo están vacías",
+            paragraph:
+              "El {cifra} de las etapas de tu embudo no se usa. Con menos etapas, tu equipo lo va a mantener al día más fácil.",
+          }),
+        funnel.maxStages > L.E7.stages &&
+          make({
+            condition: "E7.etapas",
+            value: funnel.maxStages,
+            format: "count",
+            base: funnel.totalStages,
+            text: "Su embudo tiene {cifra} etapas",
+            paragraph:
+              "Tu embudo tiene {cifra} etapas. Con menos, tu equipo lo va a mantener al día más fácil.",
+          }),
+      ]
+    },
+    R1: () => {
+      if (m.waiting < L.R1.base) return "insufficient"
+      const share = pct(m.unanswered24h, m.waiting)
+      const wait = m.medianReplyMin
+      return [
+        share >= L.R1.warn * 100 &&
+          make({
+            condition: "R1.sin_respuesta",
+            severity: level(share, L.R1.critical * 100),
+            value: share,
+            format: "percent",
+            base: m.waiting,
+            text: "{cifra} de quienes escriben no reciben respuesta en 24 h",
+            paragraph:
+              "El {cifra} de quienes te escriben no recibe respuesta en 24 horas. Una respuesta automática evita que se enfríen.",
+          }),
+        wait !== null &&
+          wait > L.R1.warnMin &&
+          make({
+            condition: "R1.mediana",
+            severity: level(wait, L.R1.criticalMin),
+            value: wait,
+            format: "minutes",
+            base: m.waiting,
+            text: "Tarda {cifra} en responder (mediana, en horario hábil)",
+            paragraph:
+              "Tu equipo tarda {cifra} en dar la primera respuesta, incluso en horario de trabajo. Un asistente puede contestar al momento y pasarles el lead.",
+          }),
+      ]
+    },
+    R2: () => {
+      if (m.inbound < L.R2.base) return "insufficient"
+      const wait = m.medianOffHoursMin
+      return [
+        m.inboundOffHours / m.inbound >= L.R2.share &&
+          wait !== null &&
+          wait > L.R2.minutes &&
+          make({
+            condition: "R2",
+            value: wait,
+            format: "minutes",
+            base: m.inboundOffHours,
+            text: "Quien escribe fuera de horario espera {cifra}",
+            paragraph:
+              "Muchos de tus leads escriben de noche o en fin de semana y esperan {cifra}. Un asistente fuera de horario puede atenderlos al momento.",
+          }),
+      ]
+    },
+    R3: () => {
+      const known = m.outbound.person + m.outbound.automatic
+      if (known < L.R3.base || unknownShare > L.R3.unknown) return "insufficient"
+      const share = pct(m.outbound.automatic, known)
+      return [
+        share >= L.R3.warn * 100 &&
+          make({
+            condition: "R3",
+            value: share,
+            format: "percent",
+            base: known,
+            text: "{cifra} de lo que envían es automático",
+            paragraph:
+              "El {cifra} de los mensajes que reciben tus leads es automático. Un mensaje personal de tu equipo en el momento clave ayuda a cerrar.",
+          }),
+      ]
+    },
+    R4: () => {
+      if (r.follow.sampled < L.R4.base) return "insufficient"
+      const share = pct(r.follow.singleAttempt, r.follow.sampled)
+      return [
+        share >= L.R4.warn * 100 &&
+          make({
+            condition: "R4",
+            value: share,
+            format: "percent",
+            base: r.follow.sampled,
+            text: "A {cifra} de los leads que no contestaron se les buscó un solo día o ninguno",
+            paragraph:
+              "Al {cifra} de los leads que no contestan se les busca una sola vez o ninguna. Una secuencia de varios días recupera a muchos sin trabajo extra.",
+          }),
+      ]
+    },
+    T1: () => {
+      if (funnel.open < L.T1.base) return "insufficient"
+      const alone = pct(funnel.unassigned, funnel.open)
+      const top = (funnel.topOwnerShare ?? 0) * 100
+      return [
+        alone >= L.T1.unassigned * 100 &&
+          make({
+            condition: "T1.sin_asesor",
+            value: alone,
+            format: "percent",
+            base: funnel.open,
+            text: "{cifra} de sus leads abiertos no tienen asesor",
+            paragraph:
+              "El {cifra} de tus leads abiertos no tiene asesor asignado. Se pueden repartir en automático en cuanto llegan.",
+          }),
+        r.userIds.length >= L.T1.users &&
+          top >= L.T1.top * 100 &&
+          make({
+            condition: "T1.concentrado",
+            value: top,
+            format: "percent",
+            base: funnel.open - funnel.unassigned,
+            text: "Un solo asesor tiene {cifra} de los leads",
+            paragraph:
+              "Una sola persona de tu equipo tiene el {cifra} de los leads. Un reparto automático evita que se le junten.",
+          }),
+      ]
+    },
+    T2: () => {
+      if (r.userIds.length < L.T2.users) return "insufficient"
+      const idle = r.userIds.filter((id) => !funnel.ownerIds.includes(id) && !m.byUser[id])
+      const share = pct(idle.length, r.userIds.length)
+      return [
+        share >= L.T2.warn * 100 &&
+          make({
+            condition: "T2",
+            value: share,
+            format: "percent",
+            base: r.userIds.length,
+            text: "{cifra} de sus usuarios no tienen leads ni mensajes",
+            paragraph:
+              "El {cifra} de los usuarios de tu cuenta no tiene leads ni mensajes. Una capacitación corta los pone a trabajar en la plataforma.",
+          }),
+      ]
+    },
+    T3: () => {
+      const team = Object.values(m.byUser).filter(
+        (u) => u.replies >= L.T3.replies && u.medianMin !== null,
+      )
+      if (team.length < 2) return "insufficient"
+      const waits = team.map((u) => u.medianMin!).sort((a, b) => b - a)
+      const usual = median(waits.slice(1))!
+      return [
+        waits[0] > L.T3.minutes &&
+          waits[0] >= usual * L.T3.times &&
+          make({
+            condition: "T3",
+            value: waits[0],
+            format: "minutes",
+            base: team.length,
+            text: `Un asesor tarda {cifra} en responder; los demás, ${formatValue({ value: usual, format: "minutes" })}`,
+            paragraph:
+              "Hay una diferencia grande dentro de tu equipo: una persona tarda {cifra} en responder, mucho más que los demás. Conviene apoyarla o ajustar el reparto.",
+          }),
+      ]
+    },
+    C1: () => {
+      const knowsSending = sent >= L.C1.outbound && unknownShare <= L.R3.unknown
+      return [
+        citas.past === 0 &&
+          make({
+            condition: "C1.citas",
+            value: 0,
+            format: "count",
+            better: "zero",
+            base: 0,
+            text: "Ninguna cita en 30 días",
+            paragraph:
+              "En el último mes no se agendó ninguna cita en la plataforma. Con el calendario conectado, tus leads agendan solos y reciben su recordatorio.",
+          }),
+        knowsSending &&
+          m.outbound.automatic === 0 &&
+          make({
+            condition: "C1.automatizaciones",
+            value: 0,
+            format: "count",
+            better: "zero",
+            base: sent,
+            text: "Ningún mensaje automático en 7 días",
+            paragraph:
+              "Todo lo que envías lo escribe tu equipo a mano. Podemos dejar automática la bienvenida y el seguimiento.",
+          }),
+      ]
+    },
+    C2: () => {
+      const marked = citas.showed + citas.noshow
+      if (marked < L.C2.base) return "insufficient"
+      const share = pct(citas.noshow, marked)
+      return [
+        share >= L.C2.warn * 100 &&
+          make({
+            condition: "C2",
+            value: share,
+            format: "percent",
+            base: marked,
+            text: "{cifra} de sus citas no llegan",
+            paragraph:
+              "El {cifra} de tus citas no llega. Con recordatorios y confirmación por WhatsApp suele bajar.",
+          }),
+      ]
+    },
+    C3: () => {
+      if (citas.past < L.C3.base) return "insufficient"
+      const share = pct(citas.unmarked, citas.past)
+      return [
+        share >= L.C3.warn * 100 &&
+          make({
+            condition: "C3",
+            value: share,
+            format: "percent",
+            base: citas.past,
+            text: "En {cifra} de sus citas nadie marcó si el lead llegó",
+            paragraph:
+              "En el {cifra} de tus citas pasadas nadie marcó si el lead llegó. Marcarlo toma un clic y te dice qué tan buenas son tus visitas.",
+          }),
+      ]
+    },
+    L1: () => {
+      if (contacts < L.L1.base) return "insufficient"
+      const share = pct(noSource, contacts)
+      return [
+        share >= L.L1.warn * 100 &&
+          make({
+            condition: "L1",
+            value: share,
+            format: "percent",
+            base: contacts,
+            text: "{cifra} de sus contactos nuevos no dicen de dónde vinieron",
+            paragraph:
+              "El {cifra} de tus contactos nuevos no dice de dónde vino. Si conectamos tus formularios y anuncios, vas a saber qué campaña te trae clientes.",
+          }),
+      ]
+    },
+    L2: () => {
+      const since = shiftDay(ctx.today, -7)
+      const recent: Record<string, number> = {}
+      const before: Record<string, number> = {}
+      for (const [day, d] of days) {
+        if (day >= ctx.today) continue
+        const side = day >= since ? recent : before
+        for (const [source, n] of Object.entries(d.sources)) side[source] = (side[source] ?? 0) + n
+      }
+      const total = (o: Record<string, number>, skip?: string) =>
+        Object.entries(o).reduce((s, [k, n]) => (k === skip ? s : s + n), 0)
+      const sources = Object.entries(before)
+        .filter(([source, n]) => source !== NO_SOURCE && n >= L.L2.before)
+        .sort((a, b) => b[1] - a[1])
+      if (sources.length === 0) return "insufficient"
+      const off = sources.find(([source]) => {
+        const rest = total(before, source)
+        // Si todo cayó, no se apagó un origen: es una baja de leads, y eso lo ve Uso.
+        return !recent[source] && rest > 0 && total(recent, source) / 7 >= (rest / 23) * L.L2.rest
+      })
+      return [
+        off !== undefined &&
+          make({
+            condition: `L2.${off[0]}`,
+            value: off[1],
+            format: "count",
+            better: "zero",
+            base: total(before),
+            text: `"${off[0]}" trajo {cifra} leads el mes pasado y lleva 7 días en cero`,
+            paragraph: `Tus leads de "${off[0]}" se detuvieron hace una semana, y los demás siguen llegando igual. Revisa si la campaña o el formulario siguen activos.`,
+          }),
+      ]
+    },
+    B1: () => [
+      r.dormant >= L.B1.warn &&
+        make({
+          condition: "B1",
+          value: r.dormant,
+          format: "count",
+          base: r.dormant,
+          text: "{cifra} contactos sin actividad en 90 días",
+          paragraph:
+            "Tienes {cifra} contactos sin actividad en 90 días. Una campaña de reactivación puede sacar ventas de leads que ya pagaste.",
+        }),
+    ],
+    B2: () => {
+      const more = ctx.dnd30DaysAgo === null ? null : r.dnd - ctx.dnd30DaysAgo
+      const judged = m.writers >= L.B2.base
+      if (!judged && more === null) return "insufficient"
+      const share = pct(m.optOutContacts, m.writers)
+      return [
+        judged &&
+          share >= L.B2.share * 100 &&
+          make({
+            condition: "B2.piden",
+            value: share,
+            format: "percent",
+            base: m.writers,
+            text: "{cifra} de quienes escribieron piden que ya no les escriban",
+            paragraph:
+              "El {cifra} de quienes te escribieron esta semana pidió no recibir más mensajes. Conviene separar tu base y mandar menos, pero mejor dirigido.",
+          }),
+        more !== null &&
+          more >= L.B2.dnd &&
+          make({
+            condition: "B2.bajas",
+            value: more,
+            format: "count",
+            base: r.dnd,
+            text: "{cifra} contactos más en \"no molestar\" que hace 30 días",
+            paragraph:
+              "En el último mes, {cifra} contactos pidieron no recibir más mensajes. Conviene separar tu base y mandar menos, pero mejor dirigido.",
+          }),
+      ]
+    },
+    B3: () => {
+      if (noClosings || r.aftercare.sampled < L.B3.base) return "insufficient"
+      const share = pct(r.aftercare.silent, r.aftercare.sampled)
+      return [
+        share >= L.B3.warn * 100 &&
+          make({
+            condition: "B3",
+            value: share,
+            format: "percent",
+            base: r.aftercare.sampled,
+            text: "A {cifra} de sus ganados nadie les volvió a escribir",
+            paragraph:
+              "Al {cifra} de tus clientes ganados nadie le volvió a escribir. Un mensaje automático puede pedirles reseña y referidos.",
+          }),
+      ]
+    },
+    S1: () => {
+      const failed = m.failed.meta + m.failed.invalid + m.failed.other
+      const share = pct(failed, sent)
+      if (failed < L.S1.count || share < L.S1.warn * 100) return []
+      const kind = (Object.keys(m.failed) as (keyof typeof m.failed)[]).reduce((a, b) =>
+        m.failed[b] > m.failed[a] ? b : a,
+      )
+      const why = {
+        meta: "WhatsApp frenó los promocionales",
+        invalid: "números sin WhatsApp",
+        other: "motivo por revisar",
+      }[kind]
+      return [
+        make({
+          condition: "S1",
+          severity: level(share, L.S1.critical * 100),
+          value: share,
+          format: "percent",
+          base: sent,
+          text: `{cifra} de sus mensajes no se entregan: ${why}`,
+          audience: kind === "other" ? "us" : "client",
+          paragraph:
+            kind === "invalid"
+              ? "El {cifra} de tus mensajes no llega porque esos números no tienen WhatsApp. Limpiar la base mejora tus resultados."
+              : "El {cifra} de tus mensajes no llega porque WhatsApp limita los promocionales. Conviene mandar menos y a quien sí te contesta.",
+        }),
+      ]
+    },
+    S2: () => {
+      const live = ctx.implementations.filter(
+        (i) => i.stage === "live" && i.updatedAt <= shiftDay(ctx.today, -L.S2.days),
+      )
+      if (live.length === 0) return "insufficient"
+      const automation = live.find((i) =>
+        [i.name, ...i.doneItems].some((t) => AUTOMATION.test(plain(t))),
+      )
+      const whatsapp = live.some((i) => i.doneItems.some((t) => plain(t).includes("whatsapp api")))
+      const unused = (condition: string, text: string) =>
+        make({
+          condition, value: 0, format: "count", better: "zero", base: live.length,
+          text, paragraph: "", audience: "us",
+        })
+      return [
+        automation !== undefined &&
+          m.outbound.automatic === 0 &&
+          unused("S2.automatizacion", `Le entregamos "${automation.name}" y no hay mensajes automáticos en 7 días`),
+        whatsapp &&
+          m.whatsappApi === 0 &&
+          unused("S2.whatsapp", "Le entregamos WhatsApp API y no hay mensajes por ahí en 7 días"),
+      ]
+    },
+  }
+
+  const findings: Finding[] = []
+  const insufficient: SignalId[] = []
+  for (const id of Object.keys(SIGNALS) as SignalId[]) {
+    const verdict = rules[id]?.()
+    if (!verdict) continue
+    if (verdict === "insufficient") {
+      insufficient.push(id)
+      continue
+    }
+    const found = verdict.filter((f) => f !== false)
+    // Una cifra por señal: la más grave y, entre iguales, la primera.
+    const worst = found.find((f) => f.severity === "critical") ?? found[0]
+    if (worst && (!ctx.usOnly || worst.audience === "us")) findings.push(worst)
+  }
+  return { findings, insufficient }
+}

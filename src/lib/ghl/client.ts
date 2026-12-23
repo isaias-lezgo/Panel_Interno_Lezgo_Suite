@@ -49,6 +49,10 @@ export type GhlContact = {
   source?: string
   dateAdded?: string
   customFields?: { id: string; value: unknown }[]
+  /** Solo en `POST /contacts/search`: vacío si no tiene ninguna. */
+  opportunities?: { id: string }[]
+  /** De dónde llegó. "CRM UI" es captura a mano. */
+  attributionSource?: { sessionSource?: string | null; medium?: string | null } | null
 }
 
 /** One clause of a contact search. Fields are camelCase; snake_case is rejected. */
@@ -87,6 +91,9 @@ export type GhlOpportunity = {
   lastStatusChangeAt?: string | null
   /** Cuándo entró a su etapa actual. */
   lastStageChangeAt?: string | null
+  source?: string | null
+  /** Solo en las perdidas con motivo. */
+  lostReasonId?: string | null
   /** Solo lo devuelve `GET /opportunities/search`. */
   contact?: {
     id: string
@@ -168,8 +175,16 @@ export type GhlMessage = {
   /** Texto del mensaje. Lo que salió por GoGHL conserva su `{WA#N}` inicial. */
   body?: string
   dateAdded: string
+  /** "workflow", "ai", "api", "app" o "mobile". */
   source?: string
+  /** También lo traen los automáticos: no basta para saber que fue una persona. */
   userId?: string
+  conversationId?: string
+  contactId?: string
+  /** "delivered", "read", "sent", "failed"… */
+  status?: string
+  /** Por qué falló; solo con `status: "failed"`. */
+  error?: unknown
 }
 
 type RequestOptions = {
@@ -530,9 +545,12 @@ export class GhlClient {
     locationId?: string
     startDate: string
     endDate?: string
+    /** Hasta 500. */
     limit?: number
+    /** El `nextCursor` de la página anterior. */
+    cursor?: string
   }) {
-    return this.request<{ messages: GhlMessage[]; total: number }>(
+    return this.request<{ messages: GhlMessage[]; total: number; nextCursor?: string }>(
       "/conversations/messages/export",
       {
         query: {
@@ -540,6 +558,7 @@ export class GhlClient {
           startDate: params.startDate,
           endDate: params.endDate,
           limit: params.limit ?? 10,
+          cursor: params.cursor,
           sortBy: "createdAt",
           sortOrder: "desc",
         },
