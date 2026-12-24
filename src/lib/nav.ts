@@ -8,6 +8,7 @@ import {
   ListChecks,
   Settings,
   Sparkles,
+  UserPlus,
   Users,
 } from "lucide-react"
 
@@ -23,6 +24,7 @@ export const nav: NavGroup[] = [
     label: "Cartera",
     items: [
       { href: "/clientes", title: "Clientes", icon: Users },
+      { href: "/clientes-nuevos", title: "Clientes nuevos", icon: UserPlus },
       { href: "/implementaciones", title: "Implementaciones", icon: Hammer },
       { href: "/pendientes", title: "Pendientes", icon: ListChecks },
       { href: "/equipo", title: "Equipo", icon: CalendarCheck },
@@ -38,5 +40,9 @@ export const nav: NavGroup[] = [
     ],
   },
 ]
+
+/** `/clientes` no se marca en `/clientes-nuevos`, pero sí en `/clientes/<slug>`. */
+export const isCurrent = (href: string, pathname: string) =>
+  pathname === href || (href !== "/" && pathname.startsWith(`${href}/`))
 
 export const flatNav: NavItem[] = nav.flatMap((group) => group.items)

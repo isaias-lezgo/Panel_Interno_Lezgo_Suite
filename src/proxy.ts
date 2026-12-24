@@ -19,6 +19,7 @@ const CRON = [
   "/api/clientes/uso/cron",
   "/api/clientes/mantenimiento/cron",
   "/api/equipo/cron",
+  "/api/clientes-nuevos/cron",
 ]
 const MCP = "/api/mcp"
 

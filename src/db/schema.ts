@@ -26,6 +26,9 @@ import type {
   ActivityStatus,
 } from "../lib/team/activities"
 import type { TeamPerson } from "../lib/team/people"
+import type { NewClientReading } from "../lib/new-clients/reading"
+import type { AlertStatus, Person } from "../lib/new-clients/seller"
+import type { Required, StepId } from "../lib/new-clients/steps"
 
 /**
  * Schema mirrors the domain types in `src/lib/types.ts` one-to-one so the
@@ -511,4 +514,76 @@ export const teamActivityChanges = pgTable("team_activity_changes", {
   createdAt: timestamp("created_at", { withTimezone: true, mode: "string" })
     .notNull()
     .defaultNow(),
+})
+
+/**
+ * Clientes nuevos: una fila por cada subcuenta que el panel ha visto en la
+ * agencia, aunque no sea nueva: así se reconoce la que aparece después.
+ * - `known`: ya estaba cuando empezó el seguimiento.
+ * - `active`: en sus primeros días. `finished`: completó lo obligatorio.
+ * - `dismissed`: no es un cliente nuevo. `gone`: salió de la agencia antes.
+ * `started_at` es el día 1. `reading` es la última lectura; los pasos hechos
+ * viven aparte, con su fecha.
+ */
+export const newClients = pgTable("new_clients", {
+  ghlLocationId: text("ghl_location_id").primaryKey(),
+  name: text("name").notNull(),
+  status: text("status")
+    .$type<"known" | "active" | "finished" | "dismissed" | "gone">()
+    .notNull(),
+  /** Creada con nosotros, mudada de otra agencia o agregada por el equipo. */
+  origin: text("origin").$type<"created" | "moved" | "manual">(),
+  startedAt: timestamp("started_at", { withTimezone: true, mode: "string" }),
+  finishedAt: timestamp("finished_at", { withTimezone: true, mode: "string" }),
+  /** Contactos de Lezgo Suite que el equipo agregó, además de los deducidos. */
+  contacts: jsonb("contacts").$type<Person[]>().notNull().default([]),
+  /** El vendedor que eligió el equipo; `null` = el dueño de la oportunidad. */
+  seller: jsonb("seller").$type<Person>(),
+  reading: jsonb("reading").$type<NewClientReading>(),
+  readAt: timestamp("read_at", { withTimezone: true, mode: "string" }),
+  firstSeenAt: timestamp("first_seen_at", { withTimezone: true, mode: "string" }).notNull(),
+})
+
+/** Los pasos hechos. Uno puede estar detectado y además marcado a mano. */
+export const newClientSteps = pgTable(
+  "new_client_steps",
+  {
+    ghlLocationId: text("ghl_location_id")
+      .notNull()
+      .references(() => newClients.ghlLocationId, { onDelete: "cascade" }),
+    step: text("step").$type<StepId>().notNull(),
+    source: text("source").$type<"detected" | "manual">().notNull(),
+    completedAt: timestamp("completed_at", { withTimezone: true, mode: "string" }).notNull(),
+    detail: text("detail"),
+  },
+  (t) => [primaryKey({ columns: [t.ghlLocationId, t.step, t.source] })],
+)
+
+/**
+ * La alerta de 48 horas: la subcuenta es la llave, así que solo hay una.
+ * `held` = generada sin mandar. `sending` la aparta antes de mandarla, para
+ * que dos corridas a la vez no la dupliquen.
+ */
+export const newClientAlerts = pgTable("new_client_alerts", {
+  ghlLocationId: text("ghl_location_id")
+    .primaryKey()
+    .references(() => newClients.ghlLocationId, { onDelete: "cascade" }),
+  status: text("status").$type<AlertStatus>().notNull().default("held"),
+  sellerId: text("seller_id"),
+  sellerName: text("seller_name"),
+  message: text("message").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true, mode: "string" }).notNull(),
+  sentAt: timestamp("sent_at", { withTimezone: true, mode: "string" }),
+  ghlMessageId: text("ghl_message_id"),
+  error: text("error"),
+})
+
+/** Una sola fila (`id = "default"`). `users` es la foto del equipo en GHL. */
+export const newClientSettings = pgTable("new_client_settings", {
+  id: text("id").primaryKey(),
+  required: jsonb("required").$type<Required>().notNull().default({}),
+  /** `null` = los de `DEFAULT_OPERATIONS`. */
+  operations: jsonb("operations").$type<string[]>(),
+  users: jsonb("users").$type<Person[]>().notNull().default([]),
+  scannedAt: timestamp("scanned_at", { withTimezone: true, mode: "string" }),
 })

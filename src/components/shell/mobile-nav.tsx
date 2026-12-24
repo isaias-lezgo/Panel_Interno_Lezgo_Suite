@@ -3,7 +3,7 @@
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 
-import { flatNav } from "@/lib/nav"
+import { flatNav, isCurrent } from "@/lib/nav"
 import { cn } from "@/lib/utils"
 
 export function MobileNav() {
@@ -15,8 +15,7 @@ export function MobileNav() {
       className="flex gap-1 overflow-x-auto border-b border-border bg-rail px-3 py-2 md:hidden"
     >
       {flatNav.map((item) => {
-        const active =
-          item.href === "/" ? pathname === "/" : pathname.startsWith(item.href)
+        const active = isCurrent(item.href, pathname)
         return (
           <Link
             key={item.href}

@@ -98,6 +98,20 @@ import { isMissingTable, latestSnapshots } from "@/lib/clients/usage-sync"
 import { attribution, isLive } from "@/lib/clients/subscriptions"
 import { noteImageSrc } from "@/lib/implementations/note-images"
 import { createLimiter, mapLimit } from "@/lib/map-limit"
+import { demoNewClients } from "@/data/new-clients"
+import { alertsEnabled } from "@/lib/new-clients/alerts"
+import { holdReason, resolveSeller } from "@/lib/new-clients/seller"
+import {
+  alertDue,
+  buildSteps,
+  byUrgency,
+  dayNumber,
+  isLate,
+  onboardingUnknown,
+  stuckAt,
+} from "@/lib/new-clients/steps"
+import type { NewClient, NewClientsBoard } from "@/lib/new-clients/view"
+import { clientNames, readSettings } from "@/lib/new-clients/write"
 import { mapInvoice, toMxn } from "@/lib/stripe/map"
 import type {
   ActivityEvent,
@@ -277,6 +291,121 @@ function orderChecklist(items: ChecklistItem[]) {
   return items
     .filter((i) => !i.parentId)
     .flatMap((i) => [i, ...(children.get(i.id) ?? [])])
+}
+
+/* -------------------------------------------------- clientes nuevos */
+
+/** Neon entrega los instantes con espacio y `+00`, que Safari no entiende. */
+const isoOf = (at: string) => new Date(at).toISOString()
+const isoOrNull = (at: string | null) => (at ? isoOf(at) : null)
+
+/**
+ * Los clientes en sus primeros días, con lo que dejó la última revisión
+ * (`src/lib/new-clients/sync.ts`): aquí no se llama a GHL ni a Stripe.
+ */
+export async function getNewClients(now = new Date()): Promise<NewClientsBoard> {
+  const empty = {
+    active: [], finished: [], others: [], available: [],
+    settings: { required: {}, operations: [], users: [] },
+    scannedAt: null, alertsEnabled: false,
+  }
+  if (!db) return demoNewClients(now)
+  try {
+    const [settings, rows, stepRows, alerts, names] = await Promise.all([
+      readSettings(),
+      db.select().from(schema.newClients),
+      db.select().from(schema.newClientSteps),
+      db.select().from(schema.newClientAlerts),
+      clientNames(),
+    ])
+    const alertOf = new Map(alerts.map((a) => [a.ghlLocationId, a]))
+    const enabled = alertsEnabled()
+
+    const list = rows.flatMap((row): NewClient[] => {
+      if (row.status === "known" || !row.startedAt) return []
+      const id = row.ghlLocationId
+      const startedAt = isoOf(row.startedAt)
+      const steps = buildSteps(
+        stepRows
+          .filter((s) => s.ghlLocationId === id)
+          .map((s) => ({ ...s, completedAt: isoOf(s.completedAt) })),
+        row.reading?.checks ?? null,
+        settings.required,
+      )
+      const seller = resolveSeller(row.reading?.deal ?? null, settings.operations, row.seller)
+      const loose = row.reading?.loose ?? []
+      const active = row.status === "active"
+      const day = dayNumber(startedAt, now)
+      const unknown = active && onboardingUnknown(startedAt, steps, now)
+      const alert = alertOf.get(id)
+      const byHand = new Set(row.contacts.map((c) => c.id))
+      return [{
+        locationId: id,
+        name: names.get(id)?.name ?? row.name,
+        locationName: row.name,
+        slug: names.get(id)?.slug ?? null,
+        status: row.status,
+        origin: row.origin,
+        startedAt,
+        finishedAt: isoOrNull(row.finishedAt),
+        day,
+        late: active && isLate(startedAt, now),
+        steps,
+        stuck: active ? stuckAt(steps) : null,
+        seller,
+        alert: alert
+          ? {
+              status: alert.status,
+              sellerName: alert.sellerName,
+              message: alert.message,
+              createdAt: isoOf(alert.createdAt),
+              sentAt: isoOrNull(alert.sentAt),
+              error: alert.error,
+              hold:
+                alert.status !== "held"
+                  ? null
+                  : holdReason({
+                      enabled,
+                      seller,
+                      onboardingPending: steps.some(
+                        (s) => s.id === "onboarding" && s.state === "pending",
+                      ),
+                      loose: loose.length,
+                      day,
+                    }),
+            }
+          : null,
+        unknown,
+        flagged: unknown || (active && alertDue(startedAt, steps, now)),
+        contacts: [
+          ...row.contacts.map((c) => ({ ...c, manual: true })),
+          ...(row.reading?.contacts ?? [])
+            .filter((c) => !byHand.has(c.id))
+            .map((c) => ({ ...c, manual: false })),
+        ],
+        loose,
+        readAt: isoOrNull(row.readAt),
+      }]
+    })
+    const lastFirst = (a: NewClient, b: NewClient) =>
+      (b.finishedAt ?? b.startedAt).localeCompare(a.finishedAt ?? a.startedAt)
+    return {
+      active: list.filter((c) => c.status === "active").sort(byUrgency),
+      finished: list.filter((c) => c.status === "finished").sort(lastFirst),
+      others: list.filter((c) => c.status === "dismissed" || c.status === "gone").sort(lastFirst),
+      available: rows
+        .filter((r) => r.status === "known" || r.status === "dismissed")
+        .map((r) => ({ id: r.ghlLocationId, name: r.name }))
+        .sort((a, b) => a.name.localeCompare(b.name, "es")),
+      settings,
+      scannedAt: isoOrNull(settings.scannedAt),
+      alertsEnabled: enabled,
+      error: null,
+    }
+  } catch (error) {
+    if (!isMissingTable(error)) throw error
+    return { ...empty, error: "Faltan las tablas en Neon: corre pnpm db:push." }
+  }
 }
 
 /* ------------------------------------------------------- pendientes */

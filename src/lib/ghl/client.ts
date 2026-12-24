@@ -97,6 +97,8 @@ export type GhlOpportunity = {
   source?: string | null
   /** Solo en las perdidas con motivo. */
   lostReasonId?: string | null
+  /** Ids de los usuarios que la siguen. */
+  followers?: string[]
   /** Solo lo devuelve `GET /opportunities/search`. */
   contact?: {
     id: string
@@ -117,6 +119,10 @@ export type GhlLocation = {
   timezone?: string
   email?: string
   phone?: string
+  /** Cuándo se creó, aunque haya sido en otra agencia. */
+  dateAdded?: string
+  /** `saasSettings` solo viene al pedir una subcuenta, no en la búsqueda. */
+  settings?: { saasSettings?: { customerId?: string } }
 }
 
 /** Usuario de GHL. `roles.type` es "account" para los de subcuenta. */
@@ -168,6 +174,8 @@ export type GhlCalendarEvent = {
   assignedUserId?: string
   /** "confirmed", "new", "showed", "cancelled", "noshow" o "invalid". */
   appointmentStatus?: string
+  /** Cuándo se agendó. */
+  dateAdded?: string
   deleted?: boolean
 }
 
@@ -348,6 +356,7 @@ export class GhlClient {
     status?: GhlOpportunity["status"]
     /** Id del usuario de GHL que la tiene asignada. */
     assignedTo?: string
+    contactId?: string
     /** Texto libre: nombre de la oportunidad o del contacto. */
     query?: string
     order?: "added_asc" | "added_desc"
@@ -373,6 +382,7 @@ export class GhlClient {
         pipeline_id: params.pipelineId,
         status: params.status,
         assigned_to: params.assignedTo,
+        contact_id: params.contactId,
         q: params.query,
         order: params.order,
         date: params.date,
@@ -564,6 +574,8 @@ export class GhlClient {
     limit?: number
     /** El `nextCursor` de la página anterior. */
     cursor?: string
+    /** `asc` = del más viejo al más nuevo. */
+    sortOrder?: "asc" | "desc"
   }) {
     return this.request<{ messages: GhlMessage[]; total: number; nextCursor?: string }>(
       "/conversations/messages/export",
@@ -575,7 +587,7 @@ export class GhlClient {
           limit: params.limit ?? 10,
           cursor: params.cursor,
           sortBy: "createdAt",
-          sortOrder: "desc",
+          sortOrder: params.sortOrder ?? "desc",
         },
       },
     )

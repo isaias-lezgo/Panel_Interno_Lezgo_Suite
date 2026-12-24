@@ -20,8 +20,9 @@ Resuelve cinco cosas:
 5. **Copiloto de IA** — un agente que consulta la cartera y **crea, lee,
    actualiza y elimina** registros en GoHighLevel a través de su API.
 
-Hay además dos vistas: **Equipo**, lo que trabajó cada quien por día y por
-cliente, y **Lezgo IA**: el asistente que cuida los
+Hay además tres vistas: **Clientes nuevos**, que sigue los primeros 7 días de cada
+subcuenta; **Equipo**, lo que trabajó cada quien por día y por cliente; y
+**Lezgo IA**, el asistente que cuida los
 leads de los equipos de nuestros clientes. Está en pruebas.
 
 Un cliente tiene una o más **subcuentas (locations)** de GoHighLevel; cada
@@ -33,7 +34,7 @@ subcuenta tiene un solo dueño. Ese es el eje del modelo de datos: la tabla
 **Todo el texto visible va en español.** Títulos, etiquetas, mensajes de error,
 estados vacíos, respuestas del copiloto. Los identificadores del código
 (variables, tipos, rutas de archivo, nombres de herramientas del agente) siguen
-en inglés; las rutas de la app sí están en español (`/clientes`,
+en inglés; las rutas de la app sí están en español (`/clientes`, `/clientes-nuevos`,
 `/implementaciones`, `/pendientes`, `/equipo`, `/facturacion`, `/copiloto`, `/lezgo-ia`,
 `/ajustes`).
 
@@ -61,6 +62,7 @@ src/
     (panel)/            Shell del panel: rail, barra superior, vistas
       page.tsx          Tablero de operaciones
       clientes/         Lista y ficha de cliente
+      clientes-nuevos/  Primeros 7 días de cada subcuenta
       implementaciones/ Tablero por etapa
       pendientes/       Tablero: para hoy, esta semana, esperando
       equipo/           Lo trabajado en la semana, por persona y por cliente
@@ -76,11 +78,12 @@ src/
     signal/             SignalMeter (firma visual) y StatusChip
     charts/             Gráficas de Recharts
     providers/          Proveedor de tema
-    clients/ implementations/ pendings/ team/ billing/ lezgo-ia/ ai/
+    clients/ new-clients/ implementations/ pendings/ team/ billing/ lezgo-ia/ ai/
   lib/
     repository.ts       ÚNICA superficie de lectura de datos
     clients/            Agrupación por contacto, auto-enlace, sync, cuenta y uso
     maintenance/        Lectura diaria, señales, tandas y revisión de Claude
+    new-clients/        Pasos, detección, vendedor y alerta de 48 horas
     implementations/    Plantilla de checklist y semáforo de entrega
     pendings/columns.ts Reparte los pendientes en columnas
     team/               Actividades del equipo: reglas, fuentes y resúmenes
@@ -283,6 +286,38 @@ entre sus hermanos. La fecha máxima (`due_at`) es opcional; su semáforo
 (`src/lib/implementations/due.ts`) va en la tarjeta y en la ficha: ≤ 2 días
 o vencida en rojo, ≤ 7 en amarillo, más en verde, sin fecha en azul.
 
+**Clientes nuevos.** `/clientes-nuevos` (`src/lib/new-clients/`) dice quién ya puede
+trabajar en la plataforma, quién está atorado y en qué paso. Meta: 7 días; quien se
+pasa no sale, se marca atrasado. Se parece a Implementaciones, pero aquí nadie da de
+alta ni arrastra: el estado lo dan los datos.
+- **Entrada** (`classifyLocation`): cualquier subcuenta que no se conocía, tenga o no
+  pagos. GHL conserva en `dateAdded` la fecha original al mudar una cuenta de agencia,
+  así que una mudada cuenta su día 1 desde que el panel la vio. La primera revisión
+  (23 de diciembre de 2026) tomó las creadas en 30 días y dejó las demás en `known`:
+  se meten con "Agregar subcuenta" y su fecha. Las que se llaman "Lezgo …" no entran.
+- **Pasos** (`steps.ts`, `checks.ts`): onboarding (cita en su calendario), WhatsApp
+  (entra un mensaje, o sale uno y se entrega), asignación (la mitad de los últimos
+  leads tiene asesor), método de pago (Stripe) y capacitación (4 sesiones). Los cinco
+  son obligatorios hasta que el equipo diga otra cosa en "Configurar". Cada uno es
+  detectado, marcado a mano, pendiente o "no se pudo verificar"; un paso detectado no
+  se desmarca. Al completar lo obligatorio pasa a "Ya terminaron" con sus fechas.
+- **La capacitación casi siempre se marca a mano**: en GHL las sesiones se quedan en
+  `confirmed` y nadie las pasa a `showed`. Que pasara la hora no prueba que se dio.
+- **Vendedor** (`seller.ts`): el dueño de la oportunidad ganada (o abierta). Si es de
+  operaciones, no hay o hay varios, es "vendedor por confirmar" y se elige a mano; un
+  seguidor solo se sugiere. Hoy la automatización reasigna muchas a operaciones.
+- **Alerta de 48 horas**: una fila por subcuenta en `new_client_alerts`, así que no hay
+  dos. **El envío está apagado** y sin probar: solo corre con
+  `CLIENTES_NUEVOS_ALERTAS=1`, que Isaías tiene que autorizar. Aun prendido no sale sin
+  vendedor confirmado, con citas de onboarding sin cliente o pasado el día 7
+  (`holdReason`). Si no se pudo verificar el onboarding, no se genera.
+- **Citas sin cliente**: a veces agenda alguien que no es el contacto enlazado. Se
+  ofrecen en la ficha para decir "Es de este cliente".
+- La lectura (`sync.ts`) corre cada hora con la programación `clientes-nuevos` de
+  Vercel (`/api/clientes-nuevos/cron`) o con "Revisar ahora"; la vista solo lee Neon.
+  Las cuatro tablas `new_client*` se crearon con `drizzle/clientes-nuevos.sql`,
+  idénticas al esquema. No escribe en GHL ni en Stripe.
+
 **Pendientes.** Lo ligero al lado de las implementaciones: una frase y, si
 viene al caso, la subcuenta de la que es (`pendings`). Sin fecha ni
 checklist — lo que necesita eso es una implementación. Cada pendiente es de
@@ -417,10 +452,11 @@ solo propone una a quien no tiene ninguna; el resto se agrega a mano en la ficha
 lo archiva (`excluded`). Un `sub_` o una subcuenta que ya tiene dueño no se
 ofrece a otro.
 
-El panel escribe poco y **a Neon (y a Blob)**. Son seis cosas: los
+El panel escribe poco y **a Neon (y a Blob)**. Son siete cosas: los
 enlaces (suscripción de Stripe y subcuenta), las implementaciones con su
-checklist y sus notas, los pendientes, las actividades del equipo, la
-foto diaria de uso y las líneas de Lezgo IA. Las escrituras a GHL son los WhatsApp de Lezgo IA, los contactos del
+checklist y sus notas, los clientes nuevos, los pendientes, las actividades del
+equipo, la foto diaria de uso y las líneas de Lezgo IA. Las escrituras a GHL son
+los WhatsApp de Lezgo IA, los contactos del
 padrón en la subcuenta Lezgo IA y, solo con
 `LEZGO_IA_WRITE_ACTIONS=1`, las tareas y los perdidos que pide un asesor.
 
@@ -880,7 +916,7 @@ pnpm build        # build de producción
 pnpm start        # sirve el build
 pnpm typecheck    # tsc --noEmit
 pnpm lint         # eslint
-pnpm test         # vitest, 54 archivos: Stripe y cobranza, clientes, filtros, uso de cuentas, mantenimiento, entregas, pendientes, equipo, Lezgo IA, ritmo de GHL, hora, reintento y sesión
+pnpm test         # vitest, 55 archivos: Stripe y cobranza, clientes, clientes nuevos, filtros, uso de cuentas, mantenimiento, entregas, pendientes, equipo, Lezgo IA, ritmo de GHL, hora, reintento y sesión
 pnpm db:push      # aplica el esquema a Neon — interactivo, necesita TTY
 pnpm db:generate  # escribe el SQL de la migración en drizzle/
 pnpm db:seed      # carga src/data/demo.ts en Neon — VACÍA las tablas primero
@@ -913,6 +949,7 @@ devuelven un error explicado en la interfaz.
 | `GHL_LEZGO_IA_LOCATION_ID` / `LEZGO_IA_WHATSAPP_PROVIDER_ID` | Subcuenta Lezgo IA y su proveedor de Message Hub. Vacías = los del código |
 | `LEZGO_IA_WEBHOOK_SECRET` | Secreto alterno del webhook de mensajes entrantes (`x-lezgo-ia-secret` o `?secreto=`) y el único que abre `?simular=1`. Vacía = solo entra la firma de GHL |
 | `LEZGO_IA_WRITE_ACTIONS` | Deja al asistente crear tareas y marcar perdidos: `interna` solo en la subcuenta Lezgo Suite, `1` en todas. Vacía = solo lectura |
+| `CLIENTES_NUEVOS_ALERTAS` | `1` = la alerta de 48 horas le llega de verdad al vendedor. Vacía = solo vista previa |
 | `CRON_SECRET` | Secreto de las rutas de cron (Lezgo IA y uso de cuentas): lo mandan las programaciones de Vercel. Vacía = la ruta no corre nada |
 | `PANEL_MCP_TOKEN` | Token del MCP del panel (`/api/mcp`), mínimo 32 caracteres. Vacía = la ruta no contesta |
 | `PANEL_USER` / `PANEL_PASSWORD` | Candado del panel (`/entrar` + cookie). Sin contraseña en local no pide login |
@@ -933,8 +970,8 @@ devuelven un error explicado en la interfaz.
   el `POST` a `/api/lezgo-ia/entrada`, el webhook de GHL, que exige la firma
   de GHL o `LEZGO_IA_WEBHOOK_SECRET`, y el `GET` a `/api/lezgo-ia/cron`,
   `/api/lezgo-ia/cron/rapida`, `/api/lezgo-ia/padron/cron`,
-  `/api/clientes/uso/cron`, `/api/clientes/mantenimiento/cron` y
-  `/api/equipo/cron`, que exigen
+  `/api/clientes/uso/cron`, `/api/clientes/mantenimiento/cron`,
+  `/api/clientes-nuevos/cron` y `/api/equipo/cron`, que exigen
   `CRON_SECRET` (`src/lib/cron-auth.ts`), y `/api/mcp`, que exige
   `PANEL_MCP_TOKEN` (`src/lib/mcp/auth.ts`). En producción, sin `PANEL_PASSWORD` no
   entra nadie. La protección de Vercel del proyecto es la estándar, que **no**

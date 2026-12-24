@@ -4,7 +4,7 @@ import Image from "next/image"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 
-import { nav } from "@/lib/nav"
+import { isCurrent, nav } from "@/lib/nav"
 import { cn } from "@/lib/utils"
 
 export function AppRail({ ghlConnected }: { ghlConnected: boolean }) {
@@ -36,10 +36,7 @@ export function AppRail({ ghlConnected }: { ghlConnected: boolean }) {
             <p className="eyebrow px-2 pb-2">{group.label}</p>
             <ul className="space-y-0.5">
               {group.items.map((item) => {
-                const active =
-                  item.href === "/"
-                    ? pathname === "/"
-                    : pathname.startsWith(item.href)
+                const active = isCurrent(item.href, pathname)
                 return (
                   <li key={item.href}>
                     <Link

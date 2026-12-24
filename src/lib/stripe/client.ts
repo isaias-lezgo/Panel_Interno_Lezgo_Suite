@@ -77,6 +77,35 @@ export async function listAllSubscriptions() {
   }
 }
 
+const methodKind: Record<string, string> = {
+  card: "Tarjeta",
+  customer_balance: "Transferencia",
+  link: "Link",
+}
+
+/**
+ * El método de pago guardado más viejo de un `cus_`, o `null` si no tiene.
+ * `undefined` si el `cus_` ya no existe: no hay en dónde buscar.
+ */
+export async function savedPaymentMethod(
+  customerId: string,
+): Promise<{ at: string; kind: string } | null | undefined> {
+  try {
+    const { data } = await stripe().paymentMethods.list({ customer: customerId, limit: 100 })
+    const first = data.sort((a, b) => a.created - b.created)[0]
+    if (!first) return null
+    return {
+      at: new Date(first.created * 1000).toISOString(),
+      kind: methodKind[first.type] ?? first.type,
+    }
+  } catch (error) {
+    if (error instanceof Stripe.errors.StripeError && error.code === "resource_missing") {
+      return undefined
+    }
+    wrap(error, "/v1/payment_methods")
+  }
+}
+
 /** Los productos de la cuenta son pocos; con sus nombres se lee el plan. */
 async function productNames(): Promise<Map<string, string>> {
   try {
