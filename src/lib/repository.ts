@@ -1,7 +1,7 @@
 import "server-only"
 
 import { unstable_cache, updateTag } from "next/cache"
-import { and, desc, eq, gte, inArray, isNotNull, isNull, max, min, ne, notInArray, sql } from "drizzle-orm"
+import { and, desc, eq, gte, inArray, isNotNull, isNull, lte, max, min, ne, notInArray, sql } from "drizzle-orm"
 
 import * as demo from "@/data/demo"
 import { db, schema } from "@/db"
@@ -83,6 +83,8 @@ import {
   type MovementPoint,
 } from "@/lib/stripe/series"
 import { resolveAccount } from "@/lib/clients/account"
+import { demoTeamActivities } from "@/data/team"
+import type { TeamActivity } from "@/lib/team/activities"
 import { usageReadings } from "@/data/usage"
 import {
   classifyUsage,
@@ -2040,4 +2042,83 @@ export async function getOpenOutcomes(locationId: string, now: Date) {
   ])
   const known = new Set(done.map((r) => r.id))
   return sent.filter((r) => !known.has(outcomeId(r.id)))
+}
+
+/* ----------------------------------------------------------------- equipo */
+
+/**
+ * Lo que trabajó el equipo entre dos días. Con `ready: false` faltan las tablas
+ * en Neon. Una subcuenta que se enlazó después ya sale con su cliente.
+ */
+export async function listTeamActivities(
+  from: string,
+  to: string,
+): Promise<{ activities: TeamActivity[]; ready: boolean }> {
+  if (!db) {
+    return {
+      activities: demoTeamActivities().filter((a) => a.day >= from && a.day <= to),
+      ready: true,
+    }
+  }
+  const table = schema.teamActivities
+  try {
+    const [rows, sources, links] = await Promise.all([
+      db.select().from(table).where(and(gte(table.day, from), lte(table.day, to))),
+      db
+        .select({ source: schema.teamActivitySources })
+        .from(schema.teamActivitySources)
+        .innerJoin(table, eq(table.id, schema.teamActivitySources.activityId))
+        .where(and(gte(table.day, from), lte(table.day, to))),
+      listLocationLinks(),
+    ])
+    const ownerOf = new Map(links.map((l) => [l.ghlLocationId, l.clientId]))
+    const byActivity = new Map<string, TeamActivity["sources"]>()
+    for (const { source } of sources) {
+      const { activityId, ...s } = source
+      byActivity.set(activityId, [...(byActivity.get(activityId) ?? []), s])
+    }
+    return {
+      ready: true,
+      activities: rows
+        .map((r) => ({
+          ...r,
+          clientId: r.clientId ?? ownerOf.get(r.ghlLocationId ?? "") ?? null,
+          startsAt: r.startsAt && new Date(r.startsAt).toISOString(),
+          sources: byActivity.get(r.id) ?? [],
+        }))
+        .sort(
+          (a, b) =>
+            a.day.localeCompare(b.day) ||
+            (a.startsAt ?? "~").localeCompare(b.startsAt ?? "~") ||
+            a.createdAt.localeCompare(b.createdAt),
+        ),
+    }
+  } catch (error) {
+    if (isMissingTable(error)) return { activities: [], ready: false }
+    throw error
+  }
+}
+
+/** Correcciones y descartes desde un día, con la actividad como quedó. */
+export async function listTeamCorrections(from: string) {
+  if (!db) return []
+  const rows = await db
+    .select()
+    .from(schema.teamActivityChanges)
+    .innerJoin(schema.teamActivities, eq(schema.teamActivities.id, schema.teamActivityChanges.activityId))
+    .where(gte(schema.teamActivityChanges.createdAt, `${from}T06:00:00Z`))
+    .orderBy(desc(schema.teamActivityChanges.createdAt))
+    .limit(300)
+  const ids = [...new Set(rows.map((r) => r.team_activities.id))]
+  const sources = ids.length
+    ? await db
+        .select()
+        .from(schema.teamActivitySources)
+        .where(inArray(schema.teamActivitySources.activityId, ids))
+    : []
+  return rows.map(({ team_activity_changes: change, team_activities: activity }) => ({
+    change,
+    activity,
+    sources: [...new Set(sources.filter((s) => s.activityId === activity.id).map((s) => s.source))],
+  }))
 }

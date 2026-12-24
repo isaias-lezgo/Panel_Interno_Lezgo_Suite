@@ -19,6 +19,13 @@ import type { UsageReading, UsageStatus } from "../lib/clients/usage"
 import type { MaintenanceReading } from "../lib/maintenance/reading"
 import type { ReviewSignal, SampleRef } from "../lib/maintenance/review-types"
 import type { Finding, SignalId } from "../lib/maintenance/signals"
+import type {
+  ActivityFields,
+  ActivityKind,
+  ActivitySource,
+  ActivityStatus,
+} from "../lib/team/activities"
+import type { TeamPerson } from "../lib/team/people"
 
 /**
  * Schema mirrors the domain types in `src/lib/types.ts` one-to-one so the
@@ -439,4 +446,69 @@ export const lezgoIaPeople = pgTable("lezgo_ia_people", {
   contactId: text("contact_id").notNull().unique(),
   line: integer("line").references(() => lezgoIaLines.instance),
   updatedAt: timestamp("updated_at", { withTimezone: true, mode: "string" }).notNull(),
+})
+
+/**
+ * Lo que trabajó el equipo (`src/lib/team/`). Descartar no borra: pone
+ * `discarded_at` y la fila queda, para que ninguna fuente la vuelva a crear.
+ * `edited` son los campos que corrigió una persona y que nada automático toca.
+ */
+export const teamActivities = pgTable(
+  "team_activities",
+  {
+    id: text("id").primaryKey(),
+    day: date("day", { mode: "string" }).notNull(),
+    startsAt: timestamp("starts_at", { withTimezone: true, mode: "string" }),
+    /** `null` = por confirmar. */
+    person: text("person").$type<TeamPerson>(),
+    clientId: text("client_id").references(() => clients.id, { onDelete: "set null" }),
+    ghlLocationId: text("ghl_location_id"),
+    clientName: text("client_name"),
+    internal: boolean("internal").notNull().default(false),
+    body: text("body").notNull(),
+    kind: text("kind").$type<ActivityKind>().notNull(),
+    status: text("status").$type<ActivityStatus>().notNull(),
+    topic: text("topic"),
+    unverified: boolean("unverified").notNull().default(false),
+    edited: jsonb("edited").$type<(keyof ActivityFields)[]>().notNull().default([]),
+    discardedAt: timestamp("discarded_at", { withTimezone: true, mode: "string" }),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "string" })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [index("team_activities_day_idx").on(t.day)],
+)
+
+/** De dónde salió cada actividad. Que `ref` sea la llave impide que salga doble. */
+export const teamActivitySources = pgTable(
+  "team_activity_sources",
+  {
+    ref: text("ref").primaryKey(),
+    activityId: text("activity_id")
+      .notNull()
+      .references(() => teamActivities.id, { onDelete: "cascade" }),
+    source: text("source").$type<ActivitySource>().notNull(),
+    url: text("url"),
+    title: text("title"),
+  },
+  (t) => [index("team_activity_sources_activity_idx").on(t.activityId)],
+)
+
+/**
+ * Cada corrección, con el antes y el después. Son los ejemplos para mejorar por
+ * lote la instrucción de Claude; nada los lee para cambiar sus reglas solo.
+ */
+export const teamActivityChanges = pgTable("team_activity_changes", {
+  id: text("id").primaryKey(),
+  activityId: text("activity_id")
+    .notNull()
+    .references(() => teamActivities.id, { onDelete: "cascade" }),
+  action: text("action").$type<"edit" | "discard" | "restore">().notNull(),
+  by: text("by").$type<"panel" | "claude">().notNull(),
+  before: jsonb("before").$type<Partial<ActivityFields>>().notNull(),
+  after: jsonb("after").$type<Partial<ActivityFields>>().notNull(),
+  reason: text("reason"),
+  createdAt: timestamp("created_at", { withTimezone: true, mode: "string" })
+    .notNull()
+    .defaultNow(),
 })

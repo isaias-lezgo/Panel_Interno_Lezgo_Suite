@@ -20,7 +20,8 @@ Resuelve cinco cosas:
 5. **Copiloto de IA** — un agente que consulta la cartera y **crea, lee,
    actualiza y elimina** registros en GoHighLevel a través de su API.
 
-Hay además una sexta vista, **Lezgo IA**: el asistente que cuida los
+Hay además dos vistas: **Equipo**, lo que trabajó cada quien por día y por
+cliente, y **Lezgo IA**: el asistente que cuida los
 leads de los equipos de nuestros clientes. Está en pruebas.
 
 Un cliente tiene una o más **subcuentas (locations)** de GoHighLevel; cada
@@ -33,7 +34,7 @@ subcuenta tiene un solo dueño. Ese es el eje del modelo de datos: la tabla
 estados vacíos, respuestas del copiloto. Los identificadores del código
 (variables, tipos, rutas de archivo, nombres de herramientas del agente) siguen
 en inglés; las rutas de la app sí están en español (`/clientes`,
-`/implementaciones`, `/pendientes`, `/facturacion`, `/copiloto`, `/lezgo-ia`,
+`/implementaciones`, `/pendientes`, `/equipo`, `/facturacion`, `/copiloto`, `/lezgo-ia`,
 `/ajustes`).
 
 Registro: directo, sin relleno, en el mismo tono que usaría un colega del
@@ -62,6 +63,7 @@ src/
       clientes/         Lista y ficha de cliente
       implementaciones/ Tablero por etapa
       pendientes/       Tablero: para hoy, esta semana, esperando
+      equipo/           Lo trabajado en la semana, por persona y por cliente
       facturacion/      Cobros y facturas
       copiloto/         Chat con el agente
       lezgo-ia/         Vista previa del producto de IA
@@ -74,13 +76,14 @@ src/
     signal/             SignalMeter (firma visual) y StatusChip
     charts/             Gráficas de Recharts
     providers/          Proveedor de tema
-    clients/ implementations/ pendings/ billing/ lezgo-ia/ ai/
+    clients/ implementations/ pendings/ team/ billing/ lezgo-ia/ ai/
   lib/
     repository.ts       ÚNICA superficie de lectura de datos
     clients/            Agrupación por contacto, auto-enlace, sync, cuenta y uso
     maintenance/        Lectura diaria, señales, tandas y revisión de Claude
     implementations/    Plantilla de checklist y semáforo de entrega
     pendings/columns.ts Reparte los pendientes en columnas
+    team/               Actividades del equipo: reglas, fuentes y resúmenes
     ghl/client.ts       Cliente tipado de la API v2 de GoHighLevel
     ghl/lezgo-suite.ts  Cliente con el token de la subcuenta Lezgo Suite
     stripe/             Cliente, cartera, mapeo de facturas, totales y series
@@ -321,7 +324,8 @@ cuentas, implementaciones con su checklist y sus notas, cobranza de un mes,
 serie de ingresos, subcuentas y pendientes. Escribe (`writes.ts`), solo a Neon y
 sin borrar nada: crear, cerrar, reabrir o mover un pendiente; cambiar la
 etapa o la fecha de una implementación, marcar o agregar puntos del checklist y
-dejar una nota de texto; y la revisión de Mantenimiento (`maintenance.ts`). Esas escrituras viven en `src/lib/pendings/write.ts` y
+dejar una nota de texto; la revisión de Mantenimiento (`maintenance.ts`); y las
+actividades de Equipo (`team.ts`). Esas escrituras viven en `src/lib/pendings/write.ts` y
 `src/lib/implementations/write.ts`, que también usan las Server Actions: ahí
 `refresh()` no existe, lo llama la acción. Los importes salen en pesos o
 dólares, no en centavos (`answer.ts`). **Si agregas una herramienta que borra,
@@ -348,6 +352,37 @@ dicen con claridad qué hacer y no tienen prompt (`hasPrompt`) les guarda uno co
 `update_pending`. El tablero también sincroniza al abrirse. Los dos dependen del
 nombre del conector, `Panel-interno-lezgo-suite MCP`, y de los campos de esas
 tres herramientas: si cambias algo ahí, ajusta el tablero y la tarea.
+
+**Equipo.** Lo que trabajó cada quien, por día y por cliente (`/equipo`,
+`src/lib/team/`), para llegar a la junta del jueves sabiendo qué se hizo y qué
+falta. **Es interno: no manda nada ni escribe en GHL.** El diseño y sus supuestos
+están en `docs/superpowers/specs/2026-12-23-equipo-design.md`. Cuatro pestañas:
+Semana (lunes a domingo), Por cliente, Resumen del jueves (cubre de jueves a
+miércoles) y Análisis (tipos, clientes y trabajo que se repite 3 veces o más).
+- **Fuentes.** El panel lee con código lo exacto: pendientes cerrados
+  (`syncPendings`, al abrir la vista), avances de implementaciones
+  (`recordAdvance`, al marcar un punto o mover la etapa) y citas de Lezgo Suite
+  (`syncAppointments`: `citas-del-equipo` de Vercel a las 3:30 am, o "Actualizar
+  citas"). Lo que hay que interpretar —conversaciones, notas de Meet, Calendar— lo
+  resume Claude por el MCP (`src/lib/mcp/team.ts`); su instrucción está en
+  `docs/equipo-tarea.md`. Llamadas y lo presencial, solo a mano.
+- **No sale doble** (`decide` en `activities.ts`): cada evidencia tiene un `ref`
+  único en `team_activity_sources`. Con un `ref` nuevo se junta si dice casi lo
+  mismo, el mismo día, del mismo cliente y sin contradecir a la persona, o si son
+  dos sesiones a menos de 45 minutos. Se compara también con cómo se leía antes de
+  corregirla (`pastVersions`).
+- **Lo descartado no regresa y lo corregido manda.** Descartar no borra la fila;
+  `edited` guarda los campos que ya no toca ninguna fuente. Cada cambio deja su
+  antes y después en `team_activity_changes`, que `team_examples` entrega por lote:
+  de ahí se mejora la instrucción a mano. **Nada cambia sus reglas solo.**
+- **No se inventa.** Sin persona o cliente dice "Por confirmar". Una cita pasada
+  que nadie marcó como dada, también: las de Juan Carlos se quedan en `confirmed`.
+  Una fecha futura nunca es "hecho". Los mensajes mandados desde el celular no
+  traen usuario: no se sabe quién fue.
+- El equipo son los tres de `people.ts`. Las sesiones por cliente en el mes solo
+  avisan; no bloquean nada. No guarda el texto de ninguna conversación.
+- Las tres tablas se crean con `drizzle/equipo.sql`, idénticas al esquema. Sin
+  ellas la vista lo dice y el resto del panel sigue igual.
 
 **Facturación.** La vista es la cobranza de un mes (`?mes=YYYY-MM`,
 en GMT-6), armada en `src/lib/stripe/cobranza.ts`: seis cifras (cobrado,
@@ -382,10 +417,10 @@ solo propone una a quien no tiene ninguna; el resto se agrega a mano en la ficha
 lo archiva (`excluded`). Un `sub_` o una subcuenta que ya tiene dueño no se
 ofrece a otro.
 
-El panel escribe poco y **a Neon (y a Blob)**. Son cinco cosas: los
+El panel escribe poco y **a Neon (y a Blob)**. Son seis cosas: los
 enlaces (suscripción de Stripe y subcuenta), las implementaciones con su
-checklist y sus notas, los pendientes, la foto diaria de uso y las líneas de
-Lezgo IA. Las escrituras a GHL son los WhatsApp de Lezgo IA, los contactos del
+checklist y sus notas, los pendientes, las actividades del equipo, la
+foto diaria de uso y las líneas de Lezgo IA. Las escrituras a GHL son los WhatsApp de Lezgo IA, los contactos del
 padrón en la subcuenta Lezgo IA y, solo con
 `LEZGO_IA_WRITE_ACTIONS=1`, las tareas y los perdidos que pide un asesor.
 
@@ -845,7 +880,7 @@ pnpm build        # build de producción
 pnpm start        # sirve el build
 pnpm typecheck    # tsc --noEmit
 pnpm lint         # eslint
-pnpm test         # vitest, 52 archivos: Stripe y cobranza, clientes, filtros, uso de cuentas, mantenimiento, entregas, pendientes, Lezgo IA, ritmo de GHL, hora, reintento y sesión
+pnpm test         # vitest, 54 archivos: Stripe y cobranza, clientes, filtros, uso de cuentas, mantenimiento, entregas, pendientes, equipo, Lezgo IA, ritmo de GHL, hora, reintento y sesión
 pnpm db:push      # aplica el esquema a Neon — interactivo, necesita TTY
 pnpm db:generate  # escribe el SQL de la migración en drizzle/
 pnpm db:seed      # carga src/data/demo.ts en Neon — VACÍA las tablas primero
@@ -898,7 +933,8 @@ devuelven un error explicado en la interfaz.
   el `POST` a `/api/lezgo-ia/entrada`, el webhook de GHL, que exige la firma
   de GHL o `LEZGO_IA_WEBHOOK_SECRET`, y el `GET` a `/api/lezgo-ia/cron`,
   `/api/lezgo-ia/cron/rapida`, `/api/lezgo-ia/padron/cron`,
-  `/api/clientes/uso/cron` y `/api/clientes/mantenimiento/cron`, que exigen
+  `/api/clientes/uso/cron`, `/api/clientes/mantenimiento/cron` y
+  `/api/equipo/cron`, que exigen
   `CRON_SECRET` (`src/lib/cron-auth.ts`), y `/api/mcp`, que exige
   `PANEL_MCP_TOKEN` (`src/lib/mcp/auth.ts`). En producción, sin `PANEL_PASSWORD` no
   entra nadie. La protección de Vercel del proyecto es la estándar, que **no**

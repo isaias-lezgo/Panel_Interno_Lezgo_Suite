@@ -2,6 +2,7 @@ import type { LucideIcon } from "lucide-react"
 import {
   Banknote,
   BotMessageSquare,
+  CalendarCheck,
   Gauge,
   Hammer,
   ListChecks,
@@ -24,6 +25,7 @@ export const nav: NavGroup[] = [
       { href: "/clientes", title: "Clientes", icon: Users },
       { href: "/implementaciones", title: "Implementaciones", icon: Hammer },
       { href: "/pendientes", title: "Pendientes", icon: ListChecks },
+      { href: "/equipo", title: "Equipo", icon: CalendarCheck },
       { href: "/facturacion", title: "Facturación", icon: Banknote },
     ],
   },

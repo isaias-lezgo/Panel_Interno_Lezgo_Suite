@@ -14,7 +14,7 @@ import { DEFAULT_BUCKET } from "@/lib/pendings/buckets"
 import { listClients, listLocationLinks, listLocationOptions } from "@/lib/repository"
 
 /** Subcuentas con los nombres por los que el tablero las puede llamar. */
-async function namedLocations() {
+export async function namedLocations() {
   const [{ options, error }, links, clients] = await Promise.all([
     listLocationOptions(),
     listLocationLinks(),

@@ -33,6 +33,15 @@ const GREETING =
 const words = (s: string) => plain(s).split(/[^\p{L}]+/u)
 const PARTICLES = new Set(["del", "los", "las", "san", "santa"])
 
+/** Sin enlaces, correos, teléfonos, claves ni archivos. Los nombres se quedan. */
+export const redactContact = (text: string) =>
+  text
+    .replace(FILE, "[archivo]")
+    .replace(EMAIL, "[correo]")
+    .replace(LINK, "[enlace]")
+    .replace(KEY, "[clave]")
+    .replace(PHONE, "[teléfono]")
+
 /**
  * Quita enlaces, correos, teléfonos, los nombres que se conocen (del contacto y
  * de los usuarios) y los de quien se presenta o a quien se saluda. Un nombre escrito en el texto que no esté en `names`
@@ -40,12 +49,7 @@ const PARTICLES = new Set(["del", "los", "las", "san", "santa"])
  */
 export function redact(text: string, names: string[]): string {
   const known = new Set(names.flatMap(words).filter((w) => w.length > 2 && !PARTICLES.has(w)))
-  return text
-    .replace(FILE, "[archivo]")
-    .replace(EMAIL, "[correo]")
-    .replace(LINK, "[enlace]")
-    .replace(KEY, "[clave]")
-    .replace(PHONE, "[teléfono]")
+  return redactContact(text)
     .replace(INTRODUCTION, "$1[nombre]")
     .replace(LOWER_NAME, "$1[nombre]")
     .replace(GREETING, "$1[nombre]")

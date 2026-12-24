@@ -160,12 +160,12 @@ export async function toggleChecklistItem(
 ): Promise<Done> {
   if (!db) return { ok: false, error: NO_DB }
   const [row] = await db
-    .update(items)
-    .set({ done })
+    .select({ implementationId: items.implementationId })
+    .from(items)
     .where(eq(items.id, itemId))
-    .returning({ implementationId: items.implementationId })
   if (!row) return { ok: false, error: "Ese punto ya no existe." }
-  await syncProgress(row.implementationId)
+  const r = await write.markChecklistItems(row.implementationId, [itemId], done === true)
+  if (!r.ok) return r
   refresh()
   return { ok: true }
 }

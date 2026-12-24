@@ -18,6 +18,7 @@ const CRON = [
   "/api/lezgo-ia/padron/cron",
   "/api/clientes/uso/cron",
   "/api/clientes/mantenimiento/cron",
+  "/api/equipo/cron",
 ]
 const MCP = "/api/mcp"
 

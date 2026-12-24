@@ -4,6 +4,7 @@ import { and, eq, inArray, isNull, max } from "drizzle-orm"
 
 import { db, schema } from "@/db"
 import { checklistProgress } from "@/lib/implementations/checklist"
+import { recordAdvance } from "@/lib/team/panel-sources"
 import { mexicoDay } from "@/lib/time"
 import type { ImplementationStage } from "@/lib/types"
 
@@ -47,6 +48,10 @@ export async function updateImplementation(
     return { ok: false, error: "Etapa inválida." }
   }
   if (dueAt != null && !isDay(dueAt)) return { ok: false, error: "Fecha inválida." }
+  const [before] =
+    stage === undefined
+      ? []
+      : await db.select({ stage: table.stage }).from(table).where(eq(table.id, id))
   const [row] = await db
     .update(table)
     .set({
@@ -56,7 +61,9 @@ export async function updateImplementation(
     })
     .where(eq(table.id, id))
     .returning({ id: table.id })
-  return row ? { ok: true } : { ok: false, error: GONE }
+  if (!row) return { ok: false, error: GONE }
+  if (stage !== undefined && stage !== before?.stage) await recordAdvance(id, { stage })
+  return { ok: true }
 }
 
 /**
@@ -88,7 +95,7 @@ export async function markChecklistItems(
   if (!db) return { ok: false, error: NO_DB }
   const wanted = [...new Set(ids)]
   const rows = await db
-    .select({ id: items.id })
+    .select({ id: items.id, label: items.label, done: items.done })
     .from(items)
     .where(and(eq(items.implementationId, implementationId), inArray(items.id, wanted)))
   if (wanted.length === 0 || rows.length !== wanted.length) {
@@ -96,6 +103,8 @@ export async function markChecklistItems(
   }
   await db.update(items).set({ done }).where(inArray(items.id, wanted))
   await syncProgress(implementationId)
+  const moved = rows.filter((r) => r.done !== done)
+  if (moved.length > 0) await recordAdvance(implementationId, { items: moved, done })
   const [row] = await db
     .select({ progress: table.progress })
     .from(table)
