@@ -8,27 +8,37 @@ import { COPILOT_MODEL, model } from "@/lib/ai/model"
 import { usageCost } from "@/lib/ai/pricing"
 import { db, schema } from "@/db"
 import { ghlFor } from "@/lib/ghl/for-location"
+import type { GhlClient } from "@/lib/ghl/client"
+import { lezgoIaClient, sendFromLine } from "@/lib/ghl/lezgo-ia"
 import {
   LEZGO_SUITE_LOCATION_ID,
   lezgoSuite,
   lezgoSuiteEnabled,
   sendWhatsApp,
 } from "@/lib/ghl/lezgo-suite"
-import { getLastNotificationTo, getLezgoIaConfig, getLezgoIaData } from "@/lib/repository"
+import {
+  getLastNotificationTo,
+  getLezgoIaConfig,
+  getLezgoIaData,
+  getLezgoIaDelivery,
+} from "@/lib/repository"
 
 import { describeAction, isLive, writeMode, type ActionDetail } from "./actions"
 import { assistantInstructions, leadScope, pendingQuestion, transcript } from "./assistant"
 import { assistantTools } from "./assistant-tools"
 import { resolveAdvisor } from "./config"
 import { splitMessage } from "./engine"
+import { routeFor } from "./lines"
+import { pickLocation, standIns, type StandIn } from "./stand-in"
 import { watchDays } from "./window"
 
 /**
  * El asistente de Lezgo IA contesta lo que un asesor escribe por WhatsApp.
- * Llega aquí desde el webhook de mensajes entrantes de la subcuenta Lezgo
- * Suite (`/api/lezgo-ia/entrada`).
+ * Llega aquí desde el webhook de mensajes entrantes (`/api/lezgo-ia/entrada`).
  *
- * **Solo contesta al contacto de pruebas** (`LEZGO_IA_TEST_CONTACT_ID`). Ese
+ * **Solo contesta a dos**: a quien suple a alguien (`stand-in.ts`), desde la
+ * subcuenta Lezgo IA, por su línea y sin poder escribir en el CRM; y al
+ * contacto de pruebas (`LEZGO_IA_TEST_CONTACT_ID`), desde Lezgo Suite. Este
  * número hace de la última persona a la que el motor le escribió: su
  * subcuenta, su rol y su alcance salen del último aviso en la bitácora. Al
  * 442 931 5445 también le escriben clientes y el equipo; a nadie más se le
@@ -178,26 +188,56 @@ async function recordWebhookAuth(
 /** Con qué se autenticó el webhook que trajo el mensaje. */
 export type WebhookAuth = { signature: boolean; secret: boolean }
 
+/** Por dónde se platica con quien escribió: de qué subcuenta se lee y cómo se le contesta. */
+type Thread = {
+  client: GhlClient
+  send: (text: string) => Promise<{ messageId: string }>
+  /** Las subcuentas donde suple a alguien; vacío = el contacto de pruebas. */
+  standIns: StandIn[]
+}
+
+async function threadOf(contactId: string): Promise<Thread | null> {
+  if (contactId === process.env.LEZGO_IA_TEST_CONTACT_ID) {
+    return { client: lezgoSuite, send: (text) => sendWhatsApp(contactId, text), standIns: [] }
+  }
+  const active = standIns()
+  if (active.length === 0) return null
+  const delivery = await getLezgoIaDelivery()
+  const link = delivery?.links.find((l) => l.contactId === contactId)
+  const mine = active.filter((s) => s.receiverId === link?.ghlUserId)
+  if (!delivery || mine.length === 0) return null
+  const route = routeFor(link, delivery.lines)
+  if (!route.ok) return null
+  return {
+    client: await lezgoIaClient(),
+    send: (text) => sendFromLine(route.instance, contactId, text),
+    standIns: mine,
+  }
+}
+
 export async function answerInbound(
   contactId: string,
   options: { simulate?: boolean; auth?: WebhookAuth } = {},
 ): Promise<ReplyResult> {
   const simulate = options.simulate === true
-  const testContactId = process.env.LEZGO_IA_TEST_CONTACT_ID || null
+  // En la bitácora, a quién le llegó de verdad: aquí siempre es una prueba.
+  const testContactId = contactId
   if (!db) return ignored("Sin base de datos.")
   if (!lezgoSuiteEnabled()) return ignored("Falta GHL_LEZGO_SUITE_TOKEN.")
-  if (!testContactId || contactId !== testContactId) {
-    return ignored("No es el contacto de pruebas: por ahora no se le contesta a nadie más.")
+  const thread = await threadOf(contactId)
+  if (!thread) {
+    return ignored("No es el contacto de pruebas ni suple a nadie: por ahora no se le contesta a nadie más.")
   }
 
-  // A quién representa el número de pruebas: el último aviso que recibió.
+  // A quién representa: el último aviso que recibió. Un suplente puede escribir antes.
   const last = await getLastNotificationTo(contactId)
-  if (!last) return ignored("El motor nunca le ha escrito a este contacto.")
-  const locationId = last.ghlLocationId
+  if (!last && thread.standIns.length === 0) {
+    return ignored("El motor nunca le ha escrito a este contacto.")
+  }
 
-  const { conversations } = await lezgoSuite.searchConversations({ contactId, limit: 1 })
+  const { conversations } = await thread.client.searchConversations({ contactId, limit: 1 })
   if (!conversations[0]) return ignored("El contacto no tiene conversación.")
-  const { messages } = await lezgoSuite.listMessages(conversations[0].id, 30)
+  const { messages } = await thread.client.listMessages(conversations[0].id, 30)
   const question = pendingQuestion(messages.messages)
   if (!question) return ignored("Lo último del hilo es nuestro: no hay nada que contestar.")
   if (!simulate && Date.now() - Date.parse(question.at) > MAX_AGE_MS) {
@@ -205,11 +245,36 @@ export async function answerInbound(
   }
 
   const data = await getLezgoIaData()
+  const mine = data.subaccounts.filter((a) =>
+    thread.standIns.some((s) => s.locationId === a.ghlLocationId),
+  )
+  const lastLocation = mine.some((a) => a.ghlLocationId === last?.ghlLocationId)
+    ? last!.ghlLocationId
+    : mine[0]?.ghlLocationId
+  const locationId =
+    thread.standIns.length === 0
+      ? last!.ghlLocationId
+      : lastLocation &&
+        pickLocation({
+          accounts: mine.map((a) => ({ locationId: a.ghlLocationId, name: a.name })),
+          text: question.text,
+          quoted: question.prompt,
+          last: lastLocation,
+        })
   const account = data.subaccounts.find((s) => s.ghlLocationId === locationId)
-  if (data.source !== "ghl" || !account) return ignored("La subcuenta no se pudo leer de GHL.")
+  if (data.source !== "ghl" || !locationId || !account) {
+    return ignored("La subcuenta no se pudo leer de GHL.")
+  }
+  // Un suplente habla siempre como la persona de esa subcuenta, con su rol.
+  const standIn = thread.standIns.find((s) => s.locationId === locationId)
+  const persona = standIn && account.advisors.find((a) => a.id === standIn.personaId)
+  if (standIn && !persona) return ignored("La persona de la simulación ya no está en esa subcuenta.")
+  const who = persona
+    ? { recipient: persona.id, recipientName: persona.name }
+    : { recipient: last!.recipient, recipientName: last!.recipientName }
   const config = await getLezgoIaConfig(locationId, account.timezone)
-  if (config.status !== "active") return ignored("La IA de la subcuenta no está activa.")
-  const settings = resolveAdvisor(config, last.recipient).settings
+  if (config.status !== "active" && !simulate) return ignored("La IA de la subcuenta no está activa.")
+  const settings = resolveAdvisor(config, who.recipient).settings
   if (!settings.crmQuestions?.enabled) {
     return ignored('"Responder preguntas del asesor" está apagado.')
   }
@@ -220,8 +285,7 @@ export async function answerInbound(
   const common = {
     ghlLocationId: locationId,
     runId,
-    recipient: last.recipient,
-    recipientName: last.recipientName,
+    ...who,
     testContactId,
   }
   if (!simulate) {
@@ -241,22 +305,25 @@ export async function answerInbound(
     if (options.auth) await recordWebhookAuth(common, question.id, options.auth)
   }
 
-  const advisor = account.advisors.find((a) => a.id === last.recipient) ?? null
+  const advisor = account.advisors.find((a) => a.id === who.recipient) ?? null
   const scope = leadScope({
-    recipient: last.recipient,
+    recipient: who.recipient,
     // El alcance sigue al rol ante Lezgo IA, no al de GHL.
     role: advisor ? (iaRoleOf(advisor) === "manager" ? "admin" : "user") : null,
     crmScope: settings.crmScope?.option,
   })
   const now = new Date()
   // Escribir en el CRM del cliente pide el interruptor y el ajuste de la subcuenta.
-  const writes = writeMode({
-    flag: process.env.LEZGO_IA_WRITE_ACTIONS,
-    internal: locationId === LEZGO_SUITE_LOCATION_ID,
-    crmWrite: settings.crmWrite?.option,
-  })
+  // Un suplente nunca escribe: serían cambios en los leads de un cliente a nombre de otro.
+  const writes = standIn
+    ? "off"
+    : writeMode({
+        flag: process.env.LEZGO_IA_WRITE_ACTIONS,
+        internal: locationId === LEZGO_SUITE_LOCATION_ID,
+        crmWrite: settings.crmWrite?.option,
+      })
 
-  const pendingProposals = writes === "confirm" ? await livingProposals(locationId, last.recipient, now) : []
+  const pendingProposals = writes === "confirm" ? await livingProposals(locationId, who.recipient, now) : []
 
   let answer: string
   try {
@@ -265,8 +332,9 @@ export async function answerInbound(
       instructions: assistantInstructions({
         voice: config.voice ?? account.voice,
         subaccount: account.name,
-        name: last.recipientName,
-        isManager: last.recipient === "manager",
+        otherSubaccounts: mine.filter((a) => a !== account).map((a) => a.name),
+        name: who.recipientName,
+        isManager: who.recipient === "manager" || (persona ? iaRoleOf(persona) === "manager" : false),
         ownOnly: scope.assignedTo !== null,
         writes,
         pendingProposals,
@@ -302,8 +370,7 @@ export async function answerInbound(
             : {
                 mode: writes,
                 runId,
-                recipient: last.recipient,
-                recipientName: last.recipientName,
+                ...who,
                 testContactId,
                 simulate,
               },
@@ -330,7 +397,7 @@ export async function answerInbound(
   if (!simulate) {
     try {
       for (const part of splitMessage(answer)) {
-        const { messageId } = await sendWhatsApp(contactId, part)
+        const { messageId } = await thread.send(part)
         ghlMessageId ??= messageId
       }
       status = "sent"
@@ -355,7 +422,7 @@ export async function answerInbound(
     ok: true,
     status,
     location: account.name,
-    to: last.recipientName,
+    to: who.recipientName,
     question: question.text,
     answer,
     ...(failure ? { error: failure } : {}),

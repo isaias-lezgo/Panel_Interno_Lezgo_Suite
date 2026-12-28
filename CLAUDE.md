@@ -693,6 +693,17 @@ Suite al contacto de pruebas. **Sin probar con un envío real**: falta confirmar
 que el proveedor de Message Hub sea el mismo ahí
 (`LEZGO_IA_WHATSAPP_PROVIDER_ID`).
 
+**Suplentes** (`src/lib/lezgo-ia/stand-in.ts`). Para probar con los leads de un
+cliente sin escribirle a su gente: `LEZGO_IA_STAND_INS` dice, por subcuenta, de
+quién son los avisos y a quién le llegan. Ahí **solo** salen los de esa persona,
+por la línea de quien los recibe, y nadie más recibe nada, esté como esté
+`LEZGO_IA_DELIVERY`. Si contesta, el asistente le responde por esa línea como si
+fuera la persona suplida, con su rol y **sin poder escribir en el CRM**. Si suple
+en varias subcuentas consulta una a la vez (`pickLocation`): la que nombre, la
+del aviso que cite o la última de la que se habló. El mensaje abre con "[Simulación → …]" y se anota como
+prueba. Esas subcuentas entran a Lezgo IA aunque no tengan cliente enlazado. Los
+avisos ya simulados cuentan como enviados: al pasar a envío real no se repiten.
+
 **Motor de Lezgo IA** (`src/lib/lezgo-ia/engine.ts` + `run.ts`). Corre solo
 por el cron (abajo) o a mano en la configuración de una subcuenta: **"Ensayar
 sin mandar"** (`rehearse` en `runLezgoIa`) enseña los mensajes tal cual sin mandar
@@ -765,8 +776,8 @@ diciembre de 2026): se le pide por su id, `X-GHL-Signature-Kid`, y no se
 escribe a mano salvo como respaldo.
 El motor sigue decidiendo con código cuándo avisar; el modelo solo entra
 cuando el asesor escribe. Del webhook se usa nada más el id del contacto: la
-pregunta se lee de la conversación en GHL. **Solo contesta al contacto de
-pruebas**, que hace de la última persona a la que el motor le escribió (su
+pregunta se lee de la conversación en GHL. **Solo contesta a los
+suplentes y al contacto de pruebas**, que hace de la última persona a la que el motor le escribió (su
 subcuenta y su rol salen de la bitácora); al 442 931 5445 también le
 escriben clientes. Sus herramientas (`assistant-tools.ts`) son de solo
 lectura y nacen atadas a una subcuenta y a un alcance —gerente y admin ven
@@ -815,9 +826,9 @@ acciones prendidas solo en la subcuenta propia
   de escribirle a un asesor real. Hoy sale del 442 931 5445, el del equipo: el admin de una
   subcuenta suele ser también el contacto del cliente en Lezgo Suite, y el
   asistente contestaría cualquier cosa que ese cliente escriba ahí.
-- **Que el asistente conteste ahí**: `/api/lezgo-ia/entrada` y
-  `answerInbound` solo atienden al contacto de pruebas en Lezgo Suite. Falta
-  reconocer a quien escribe por su contacto (`lezgo_ia_people`) y contestarle
+- **Que el asistente les conteste a todos ahí**: `/api/lezgo-ia/entrada` y
+  `answerInbound` solo atienden al contacto de pruebas en Lezgo Suite y, en la
+  subcuenta Lezgo IA, a los suplentes. Falta reconocer a quien escribe por su contacto (`lezgo_ia_people`) y contestarle
   por su línea. Sin eso, un asesor que responda un aviso no recibe nada.
 - Repartir el motor en paralelo antes de activar muchas subcuentas: hoy
   corren una tras otra y solo está activa la propia. Antes hace falta un
@@ -946,6 +957,7 @@ devuelven un error explicado en la interfaz.
 | `BLOB_READ_WRITE_TOKEN` | Blob privado de las imágenes de las notas. Lo pone Vercel al conectar el store |
 | `LEZGO_IA_TEST_CONTACT_ID` | Contacto de Lezgo Suite al que llegan todos los avisos del motor en pruebas. Vacía = simulado |
 | `LEZGO_IA_DELIVERY` | `lineas` = los avisos van a cada persona **real** por su línea, desde la subcuenta Lezgo IA. Vacía = al contacto de pruebas |
+| `LEZGO_IA_STAND_INS` | Simulación: `subcuenta:persona>quien_recibe`, separadas por coma, con ids de GHL. Vacía = no hay |
 | `GHL_LEZGO_IA_LOCATION_ID` / `LEZGO_IA_WHATSAPP_PROVIDER_ID` | Subcuenta Lezgo IA y su proveedor de Message Hub. Vacías = los del código |
 | `LEZGO_IA_WEBHOOK_SECRET` | Secreto alterno del webhook de mensajes entrantes (`x-lezgo-ia-secret` o `?secreto=`) y el único que abre `?simular=1`. Vacía = solo entra la firma de GHL |
 | `LEZGO_IA_WRITE_ACTIONS` | Deja al asistente crear tareas y marcar perdidos: `interna` solo en la subcuenta Lezgo Suite, `1` en todas. Vacía = solo lectura |

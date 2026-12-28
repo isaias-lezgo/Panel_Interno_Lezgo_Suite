@@ -41,6 +41,7 @@ import {
 import { routeFor, routeReasonLabel } from "./lines"
 import { leadOfKey, outcomeId, outcomeOf, type LeadState, type OutcomeVia } from "./outcome"
 import type { AlertFate, RunStats } from "./run-log"
+import { reachesPersona, standInFor } from "./stand-in"
 import { ghlDate, watchDays, windowStart } from "./window"
 
 /**
@@ -57,6 +58,9 @@ import { ghlDate, watchDays, windowStart } from "./window"
  * cada mensaje llega a ese contacto con el destinatario de verdad en el
  * encabezado; sin ella, la corrida es simulada: decide y anota en la
  * bitácora, pero no manda nada.
+ *
+ * Una subcuenta con suplente (`stand-in.ts`) solo manda los avisos de una
+ * persona, y le llegan a otra.
  *
  * Lee de GHL y escribe solo dos cosas: los mensajes (WhatsApp o correo) y
  * sus renglones en `lezgo_ia_notifications`: los avisos, la marca de la
@@ -191,7 +195,8 @@ async function runOnce(locationId: string, options: RunOptions): Promise<RunResu
     return { ok: false, error: "Esa subcuenta no se pudo leer de GHL." }
   }
 
-  const byLine = deliversByLine()
+  const standIn = standInFor(locationId)
+  const byLine = standIn !== null || deliversByLine()
   const testContactId = byLine ? null : process.env.LEZGO_IA_TEST_CONTACT_ID || null
   const saved = await getLezgoIaConfig(locationId, account.timezone)
   const config = rehearse
@@ -205,7 +210,7 @@ async function runOnce(locationId: string, options: RunOptions): Promise<RunResu
     ok: true,
     location: account.name,
     pass,
-    mode: rehearse ? "ensayo" : byLine ? "real" : testContactId ? "prueba" : "simulado",
+    mode: rehearse ? "ensayo" : standIn ? "prueba" : byLine ? "real" : testContactId ? "prueba" : "simulado",
     inactive: config.status !== "active",
     opportunities: 0,
     truncated: false,
@@ -314,8 +319,19 @@ async function runOnce(locationId: string, options: RunOptions): Promise<RunResu
     instance: number | null
   }[] = []
   const lineup = byLine ? await getLezgoIaDelivery() : null
+  // Sin líneas que leer, la rama de abajo mandaría al contacto de pruebas.
+  if (standIn && !lineup) return { ok: false, error: "No se leyeron las líneas de Lezgo IA." }
+  const managers = account.advisors.filter((a) => iaRoleOf(a) === "manager")
+  const persona = standIn && account.advisors.find((a) => a.id === standIn.personaId)
+  if (standIn && !persona) {
+    return { ok: false, error: "La persona de la simulación ya no está en esta subcuenta." }
+  }
   for (const delivery of plan.deliveries) {
     const { recipient } = delivery
+    if (standIn && !reachesPersona(standIn, recipient.id, managers.map((a) => a.id))) {
+      summary.unrouted.push({ recipient: recipient.name, reason: "fuera de la simulación" })
+      continue
+    }
     // "Canal de aviso" de quien lo recibe. Sin mensaje: se anota y cuenta
     // como entregado, para no volver a anotarlo en cada corrida.
     const channel = channelFor(config, recipient.id)
@@ -323,13 +339,14 @@ async function runOnce(locationId: string, options: RunOptions): Promise<RunResu
       outbox.push({ delivery, name: recipient.name, channel, contactId: testContactId, instance: null })
       continue
     }
-    const people =
-      recipient.id === "manager"
-        ? account.advisors.filter((a) => iaRoleOf(a) === "manager")
+    const people = persona
+      ? [persona]
+      : recipient.id === "manager"
+        ? managers
         : [{ id: recipient.id, name: recipient.name }]
     for (const person of people) {
       const route = routeFor(
-        lineup.links.find((l) => l.ghlUserId === person.id),
+        lineup.links.find((l) => l.ghlUserId === (standIn?.receiverId ?? person.id)),
         lineup.lines,
       )
       if (route.ok) {
@@ -366,10 +383,11 @@ async function runOnce(locationId: string, options: RunOptions): Promise<RunResu
       delivery,
       voice: config.voice,
       test: Boolean(testContactId) && !rehearse,
-      // El asistente todavía no contesta por las líneas, solo en pruebas.
+      simulating: persona ? `${persona.name} · ${account.name}` : undefined,
+      // Por las líneas el asistente solo le contesta a un suplente, y sin escribir en el CRM.
       offer: {
-        replies: !byLine && channel === "whatsapp" && config.settings.crmQuestions?.enabled !== false,
-        writes: canWrite,
+        replies: (standIn !== null || !byLine) && channel === "whatsapp" && config.settings.crmQuestions?.enabled !== false,
+        writes: canWrite && !standIn,
       },
     })
     let status: RunSummary["messages"][number]["status"] =
@@ -427,7 +445,8 @@ async function runOnce(locationId: string, options: RunOptions): Promise<RunResu
         recipientName: name,
         status,
         body,
-        testContactId,
+        // Con suplente, a quién le llegó: no cuenta como que la persona lo recibió.
+        testContactId: standIn ? contactId : testContactId,
         ghlMessageId,
         error,
       })),

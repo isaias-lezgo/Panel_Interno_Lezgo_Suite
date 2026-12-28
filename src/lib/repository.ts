@@ -6,6 +6,7 @@ import { and, desc, eq, gte, inArray, isNotNull, isNull, lte, max, min, ne, notI
 import * as demo from "@/data/demo"
 import { db, schema } from "@/db"
 import type { Line, PersonLink } from "@/lib/lezgo-ia/lines"
+import { standInFor, standIns } from "@/lib/lezgo-ia/stand-in"
 import * as lezgoIaDemo from "@/data/lezgo-ia"
 import { actions as lezgoIaDemoActions } from "@/data/lezgo-ia-ops"
 import {
@@ -1728,10 +1729,12 @@ export async function getLezgoIaData(): Promise<lezgoIaDemo.LezgoIaData> {
   const clientById = new Map(clients.map((c) => [c.id, c.name]))
   // La subcuenta propia entra aunque no sea de ningún cliente: es donde el
   // equipo prueba Lezgo IA sobre su propio CRM.
-  const links =
-    lezgoSuiteEnabled() && !linked.some((l) => l.ghlLocationId === LEZGO_SUITE_LOCATION_ID)
-      ? [...linked, { ghlLocationId: LEZGO_SUITE_LOCATION_ID, clientId: "" }]
-      : linked
+  // También las que se prueban con un suplente, aunque nadie las haya enlazado.
+  const extra = [
+    ...(lezgoSuiteEnabled() ? [LEZGO_SUITE_LOCATION_ID] : []),
+    ...standIns().map((s) => s.locationId),
+  ].filter((id) => !linked.some((l) => l.ghlLocationId === id))
+  const links = [...linked, ...extra.map((id) => ({ ghlLocationId: id, clientId: "" }))]
 
   try {
     const locations = await cachedLezgoIaLocations()
@@ -1745,7 +1748,7 @@ export async function getLezgoIaData(): Promise<lezgoIaDemo.LezgoIaData> {
             location,
             clientName:
               clientById.get(link.clientId) ??
-              (link.ghlLocationId === LEZGO_SUITE_LOCATION_ID ? "Equipo Lezgo (interna)" : ""),
+              (link.ghlLocationId === LEZGO_SUITE_LOCATION_ID ? "Equipo Lezgo (interna)" : "Sin cliente enlazado"),
           })
         } catch (error) {
           console.error(`GHL no devolvió ${link.ghlLocationId}`, error)
@@ -2039,6 +2042,7 @@ export async function getLezgoIaDelivery(): Promise<{ lines: Line[]; links: Pers
  */
 export async function isLezgoIaLocation(locationId: string) {
   if (lezgoSuiteEnabled() && locationId === LEZGO_SUITE_LOCATION_ID) return true
+  if (standInFor(locationId)) return true
   const links = await listLocationLinks()
   return links.some((l) => l.ghlLocationId === locationId)
 }

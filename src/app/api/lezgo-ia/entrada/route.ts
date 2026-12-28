@@ -3,9 +3,11 @@ import { timingSafeEqual } from "node:crypto"
 import { revalidateTag } from "next/cache"
 import { after, NextResponse, type NextRequest } from "next/server"
 
+import { LEZGO_IA_LOCATION_ID } from "@/lib/ghl/lezgo-ia"
 import { LEZGO_SUITE_LOCATION_ID } from "@/lib/ghl/lezgo-suite"
 import { verifyGhlSignature } from "@/lib/ghl/webhook-signature"
 import { answerInbound } from "@/lib/lezgo-ia/reply"
+import { standIns } from "@/lib/lezgo-ia/stand-in"
 import { syncRoster } from "@/lib/lezgo-ia/sync-roster"
 import { parseUserEvent, type UserEvent } from "@/lib/lezgo-ia/user-event"
 import { isLezgoIaLocation, isLezgoIaPerson, lezgoIaLocationTag } from "@/lib/repository"
@@ -25,8 +27,9 @@ import { isLezgoIaLocation, isLezgoIaPerson, lezgoIaLocationTag } from "@/lib/re
  *
  * **La app está instalada en toda la agencia**, así que aquí cae el mensaje
  * entrante de cada subcuenta de cada cliente. Casi todo se descarta en las
- * primeras líneas, sin leer GHL ni Neon: de los mensajes, solo pasa el de la
- * subcuenta Lezgo Suite que venga del contacto de pruebas. Lo descartado
+ * primeras líneas, sin leer GHL ni Neon: de los mensajes, solo pasa el del
+ * contacto de pruebas en Lezgo Suite y, si hay suplentes, los de la subcuenta
+ * Lezgo IA; `answerInbound` descarta a quien no suple a nadie. Lo descartado
  * responde 200 —un no-2xx haría que GHL lo reintente hasta 12 veces— y no
  * se guarda ni se imprime.
  *
@@ -79,17 +82,17 @@ export async function POST(request: NextRequest) {
   // manda la app; un aviso con secreto y sin ellos pasa al filtro de contacto.
   const type = body?.type
   const locationId = body?.locationId
-  if (
-    (type !== undefined && type !== "InboundMessage") ||
-    (locationId !== undefined && locationId !== LEZGO_SUITE_LOCATION_ID) ||
-    contactId !== process.env.LEZGO_IA_TEST_CONTACT_ID
-  ) {
+  const fromTest =
+    (locationId === undefined || locationId === LEZGO_SUITE_LOCATION_ID) &&
+    contactId === process.env.LEZGO_IA_TEST_CONTACT_ID
+  const fromStandIn = locationId === LEZGO_IA_LOCATION_ID && standIns().length > 0
+  if ((type !== undefined && type !== "InboundMessage") || (!fromTest && !fromStandIn)) {
     return NextResponse.json({ ok: true, ignored: "No es para el asistente." })
   }
 
   // Para saber si la firma de GHL ya basta y se puede quitar el secreto de la
   // URL. Queda también en Neon (renglón `webhook`): el log de Vercel dura poco.
-  console.info(`Lezgo IA: mensaje del contacto de pruebas (firma de GHL ${bySignature ? "válida" : "no válida"})`)
+  console.info(`Lezgo IA: mensaje ${fromTest ? "del contacto de pruebas" : "por una línea"} (firma de GHL ${bySignature ? "válida" : "no válida"})`)
 
   after(async () => {
     try {

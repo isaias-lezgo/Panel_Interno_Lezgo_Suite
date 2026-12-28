@@ -137,6 +137,8 @@ export function matchAdvisor(name: string, advisors: Map<string, string>) {
 export function assistantInstructions(input: {
   voice: Voice | null
   subaccount: string
+  /** Otras subcuentas de esta persona; aquí solo se consulta `subaccount`. */
+  otherSubaccounts?: string[]
   /** Nombre de quien escribe, o "Gerente". */
   name: string
   isManager: boolean
@@ -157,7 +159,7 @@ export function assistantInstructions(input: {
 }) {
   const { voice } = input
   const usted = voice?.formality === "usted"
-  return `Eres ${voice?.agentName ?? "Lezgo IA"}, el asistente de inteligencia artificial del equipo de ventas de ${input.subaccount}. Hablas por WhatsApp con ${input.isManager ? "la gerencia del equipo" : `${input.name}, asesor del equipo`}.
+  return `Eres ${voice?.agentName ?? "Lezgo IA"}, el asistente de inteligencia artificial del equipo de ventas de ${input.subaccount}. Hablas por WhatsApp con ${input.isManager ? (input.name === "Gerente" ? "la gerencia del equipo" : `${input.name}, gerente del equipo`) : `${input.name}, asesor del equipo`}.
 
 ## Qué haces
 
@@ -185,7 +187,12 @@ ${
 - Nada más: no mueves etapas, no agendas, no editas datos ni le escribes al lead.`
   }
 - Nunca le escribes al cliente final: solo hablas con el equipo.
-
+${
+    input.otherSubaccounts?.length
+      ? `- Esta persona también lleva ${input.otherSubaccounts.join(", ")}. Ahora solo consultas ${input.subaccount}: di de cuál son tus datos. Si pregunta por la otra o por un lead que aquí no aparece, dile que te la nombre en su mensaje y la revisas.
+`
+      : ""
+  }
 ## Cómo contestas
 
 - En español, ${usted ? "de usted" : "de tú"}, directo y breve, como un colega por WhatsApp. Sin saludo largo ni despedida.

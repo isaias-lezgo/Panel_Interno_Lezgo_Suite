@@ -731,6 +731,8 @@ export function composeMessage(input: {
   delivery: Delivery
   voice: Voice | null
   test: boolean
+  /** Con suplente: a quién suple y dónde. Sale en el encabezado. */
+  simulating?: string
   /** Sin esto no se ofrece nada: prometer una respuesta que no llega es peor. */
   offer?: Offer
 }): string {
@@ -739,7 +741,9 @@ export function composeMessage(input: {
   const { recipient } = delivery
   const parts: string[] = []
 
-  if (test) {
+  if (input.simulating) {
+    parts.push(`[Simulación → ${input.simulating}]`)
+  } else if (test) {
     const who =
       recipient.role === "gerente"
         ? `Gerente (${recipient.members.join(", ")})`
