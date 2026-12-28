@@ -10,6 +10,12 @@ import { GhlClient } from "./client"
 export const LEZGO_SUITE_LOCATION_ID =
   process.env.GHL_LEZGO_SUITE_LOCATION_ID ?? "uRFrk77agXq9is0a0gkp"
 
+/**
+ * Donde el equipo atiende a los clientes: los WhatsApp de Isaías y de Juan Carlos
+ * y los grupos. Se lee con la app OAuth.
+ */
+export const OPERACIONES_LOCATION_ID = "BdF5x10QuYnJUKgKyP26"
+
 export const VENTAS_PIPELINE_ID = "6O1DrEbm0UGM1n0urShw"
 
 export function lezgoSuiteEnabled() {

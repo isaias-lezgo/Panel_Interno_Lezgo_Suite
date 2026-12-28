@@ -1,6 +1,6 @@
 import type { TeamActivity } from "@/lib/team/activities"
 import { clientLabel } from "@/lib/team/summary"
-import { personByName, TEAM, type TeamPerson } from "@/lib/team/people"
+import { isLeftOut, personByName, TEAM, type TeamPerson } from "@/lib/team/people"
 import { addDays } from "@/lib/team/week"
 import { daysBetween, mexicoDay } from "@/lib/time"
 import type { Implementation, Pending } from "@/lib/types"
@@ -23,7 +23,7 @@ const STALE_DAYS = 7
 
 export function implementationTrouble(implementations: Implementation[], today: string): OpenItem[] {
   return implementations.flatMap((i): OpenItem[] => {
-    if (i.stage === "live") return []
+    if (i.stage === "live" || isLeftOut(personByName(i.owner))) return []
     const late = i.dueAt ? daysBetween(i.dueAt, today) : 0
     const why = i.blocked
       ? `Bloqueada${i.blockedReason ? `: ${i.blockedReason}` : ""}`
@@ -75,7 +75,7 @@ export function meetingSummary(
     days: Math.max(0, daysBetween(mexicoDay(p.createdAt), today)),
     href: "/pendientes",
   })
-  const open = pendings.filter((p) => !p.done)
+  const open = pendings.filter((p) => !p.done && !isLeftOut(p.owner))
   const stale = (a: TeamActivity) => a.day < addDays(today, -STALE_DAYS)
   const oldest = (a: OpenItem, b: OpenItem) => b.days - a.days
 

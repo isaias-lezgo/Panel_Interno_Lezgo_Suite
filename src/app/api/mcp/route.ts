@@ -8,7 +8,8 @@ import { MCP_INSTRUCTIONS, registerPanelTools } from "@/lib/mcp/tools"
  * cartera, la cobranza y las implementaciones, y lleva los pendientes. Fuera del candado del panel;
  * lo cierra `PANEL_MCP_TOKEN`.
  */
-export const maxDuration = 60
+/** Leer un día de conversaciones o una cuenta de GHL puede pasar del minuto. */
+export const maxDuration = 120
 
 const handler = createMcpHandler(
   () => {

@@ -401,6 +401,14 @@ miércoles) y Análisis (tipos, clientes y trabajo que se repite 3 veces o más)
   citas"). Lo que hay que interpretar —conversaciones, notas de Meet, Calendar— lo
   resume Claude por el MCP (`src/lib/mcp/team.ts`); su instrucción está en
   `docs/equipo-tarea.md`. Llamadas y lo presencial, solo a mano.
+- **Conversaciones** (`conversations.ts`): las de Lezgo Suite y las de **Lezgo Suite
+  Operaciones** (`BdF5x10QuYnJUKgKyP26`), que es donde el equipo atiende y casi
+  siempre dice quién escribió. Los números están ligados a las dos y un grupo crea
+  un contacto por cada número, así que un mensaje llega hasta tres veces, con
+  segundos de diferencia: `workedThreads` junta la plática por el nombre del grupo o
+  el teléfono y deja una copia, la que trae usuario. Si una cuenta falla no se
+  entrega media lectura. Cada lectura tiene 15 s y un reintento: el cliente de GHL no
+  tiene tiempo límite y una que no contesta colgaba el MCP.
 - **No sale doble** (`decide` en `activities.ts`): cada evidencia tiene un `ref`
   único en `team_activity_sources`. Con un `ref` nuevo se junta si dice casi lo
   mismo, el mismo día, del mismo cliente y sin contradecir a la persona, o si son
@@ -414,7 +422,9 @@ miércoles) y Análisis (tipos, clientes y trabajo que se repite 3 veces o más)
   que nadie marcó como dada, también: las de Juan Carlos se quedan en `confirmed`.
   Una fecha futura nunca es "hecho". Los mensajes mandados desde el celular no
   traen usuario: no se sabe quién fue.
-- El equipo son los tres de `people.ts`. Las sesiones por cliente en el mes solo
+- Equipo sigue a Juan Carlos y a Isaías. A Iván no, por decisión de Isaías
+  (`LEFT_OUT` en `people.ts`): no se guarda nada suyo, lo que ya estaba se esconde
+  sin borrarse y en Pendientes sigue igual. Las sesiones por cliente en el mes solo
   avisan; no bloquean nada. No guarda el texto de ninguna conversación.
 - Las tres tablas se crean con `drizzle/equipo.sql`, idénticas al esquema. Sin
   ellas la vista lo dice y el resto del panel sigue igual.

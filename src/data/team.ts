@@ -35,7 +35,7 @@ export function demoTeamActivities(): TeamActivity[] {
   return [
     make(1, 0, "conversacion", { ...northgate, person: "juan-carlos", kind: "soporte", topic, body: "Reconectó el WhatsApp de recepción, que dejó de mandar mensajes." }),
     make(2, 0, "cita", { ...northgate, person: "isaias", kind: "capacitacion", startsAt: `${monday}T16:00:00.000Z`, body: "Onboarding: calendario y citas con recepción." }),
-    make(3, 1, "pendiente", { ...veloz, person: "ivan", kind: "configuracion", topic, body: "Volvió a ligar el número de WhatsApp de ventas." }),
+    make(3, 1, "pendiente", { ...veloz, person: "juan-carlos", kind: "configuracion", topic, body: "Volvió a ligar el número de WhatsApp de ventas." }),
     make(4, 1, "conversacion", { ...veloz, kind: "soporte", body: "Explicó cómo reasignar leads entre asesores." }),
     make(5, 2, "manual", { person: "isaias", internal: true, kind: "junta", body: "Revisó con el equipo las cuentas que vencen este mes." }),
     make(6, 2, "conversacion", { ...northgate, person: "juan-carlos", kind: "soporte", topic, body: "Reconectó otra vez el WhatsApp de recepción." }),
