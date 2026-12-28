@@ -59,10 +59,24 @@ export function author(m: GhlMessage, contact: string | null = null) {
   return personByGhlUser(m.userId) ?? "otra persona de Lezgo"
 }
 
+/** Un "ok" de dos personas a la vez es normal; una frase larga idéntica, no. */
+const LONG_TEXT = 15
+
+/**
+ * En un grupo, lo que manda un número del equipo le llega al otro como recibido,
+ * con el nombre de quien habló: también es copia, aunque cambie la dirección.
+ */
+const sameSide = (a: TeamMessage, b: TeamMessage) => {
+  const [x, y] = [splitBody(a.body ?? ""), splitBody(b.body ?? "")]
+  if (a.direction === b.direction) return x.speaker === y.speaker
+  const received = a.direction === "inbound" ? x : y
+  return received.speaker !== null && received.text.length >= LONG_TEXT
+}
+
 const sameMessage = (a: TeamMessage, b: TeamMessage) =>
   // Dentro de un mismo contacto, dos iguales son dos mensajes.
   (a.contactId !== b.contactId || a.locationId !== b.locationId) &&
-  a.direction === b.direction &&
+  sameSide(a, b) &&
   (!a.userId || !b.userId || a.userId === b.userId) &&
   Math.abs(Date.parse(a.dateAdded) - Date.parse(b.dateAdded)) <= COPY_MS
 
@@ -87,25 +101,25 @@ export function workedThreads(
 
   return [...threads].flatMap(([key, { name, messages: list }]): Thread[] => {
     if (list.some((m) => skip(m.contactId!))) return []
-    // Primero la que trae usuario; el id desempata para citar siempre la misma.
+    // Primero la que trae usuario y luego la enviada; el id desempata para citar siempre la misma.
     const ordered = [...list].sort(
       (a, b) =>
         Number(Boolean(b.userId)) - Number(Boolean(a.userId)) ||
+        Number(b.direction === "outbound") - Number(a.direction === "outbound") ||
         a.dateAdded.localeCompare(b.dateAdded) ||
         a.id.localeCompare(b.id),
     )
     const kept = new Map<string, { m: Line; copies: TeamMessage[] }[]>()
     for (const m of ordered) {
-      const { speaker, text } = splitBody(m.body!)
+      const { text } = splitBody(m.body!)
       if (!text) continue
       const clean = redactContact(text)
-      const same = `${speaker ?? ""}|${clean}`
-      const group = kept.get(same) ?? []
+      const group = kept.get(clean) ?? []
       // Cada copia va con el original que todavía no tiene una de ese contacto.
       const original = group.find((k) => k.copies.every((c) => sameMessage(c, m)))
       if (original) original.copies.push(m)
       else group.push({ m: { ...m, text: clean, from: author(m, name) }, copies: [m] })
-      kept.set(same, group)
+      kept.set(clean, group)
     }
     const lines = [...kept.values()]
       .flat()

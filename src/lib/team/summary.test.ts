@@ -189,6 +189,18 @@ describe("conversaciones", () => {
     ])
     expect(t.contacts).toHaveLength(3)
   })
+  it("lo que un número del equipo manda al grupo no sale otra vez como del cliente", () => {
+    const run = (text: string) =>
+      workedThreads(
+        [
+          m({ id: "1", userId: ISA, body: text }),
+          m({ id: "2", contactId: "d", direction: "inbound", dateAdded: at(1), body: `👤 Isa R (1)\n\n${text}` }),
+        ],
+        "2026-12-22", group, () => false,
+      )[0].messages.map((x) => x.from)
+    expect(run("Ya quedó conectado el número")).toEqual(["isaias"])
+    expect(run("Ok")).toEqual(["isaias", "cliente: Isa R"])
+  })
   it("no junta dos mensajes iguales que sí se mandaron dos veces", () => {
     const ids = (list: TeamMessage[]) =>
       workedThreads(list, "2026-12-22", group, () => false)[0].messages.map((x) => x.id)
