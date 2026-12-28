@@ -69,7 +69,8 @@ solo: la instrucción de la tarea la cambia una persona.
 
 ## Supuestos
 
-1. El equipo son Juan Carlos, Isaías e Iván, los mismos de Pendientes. Mauricio
+1. El equipo son Juan Carlos e Isaías. Iván salió el 28 de diciembre de 2026 por
+   decisión de Isaías; sigue en Pendientes (`LEFT_OUT` en `people.ts`). Mauricio
    Alanis tuvo 9 demos y 24 mensajes, pero parece ventas: no entra. Se agrega en
    `src/lib/team/people.ts`.
 2. Pendientes y avances se ven al momento; citas, a las 3:30 am y con el botón

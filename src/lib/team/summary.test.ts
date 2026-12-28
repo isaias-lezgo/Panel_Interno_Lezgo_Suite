@@ -4,15 +4,15 @@ import type { Pending } from "@/lib/types"
 
 import type { TeamActivity } from "./activities"
 import { fromEvent } from "./appointments-map"
-import { author, workedThreads } from "./conversations-map"
+import { author, splitBody, workedThreads, type TeamMessage } from "./conversations-map"
 import { implementationTrouble, meetingSummary } from "./meeting"
-import { personByName } from "./people"
+import { personByName, TEAM_IDS } from "./people"
 import { repeatedWork, sessionsByClient } from "./summary"
 import { meetingPeriod, mondayOf, nextMeetingWeek, parseWeek } from "./week"
 
 let n = 0
 const act = (over: Partial<TeamActivity>): TeamActivity => ({
-  id: `a${++n}`, day: "2026-12-22", person: "ivan", clientId: "c1", ghlLocationId: null,
+  id: `a${++n}`, day: "2026-12-22", person: "isaias", clientId: "c1", ghlLocationId: null,
   clientName: "Condesa", internal: false, body: "Algo", kind: "soporte", status: "hecho",
   topic: null, unverified: false, startsAt: null, edited: [], discardedAt: null, sources: [], ...over,
 })
@@ -77,7 +77,7 @@ describe("repeatedWork", () => {
 
 it("separa lo que falta de lo atorado", () => {
   const pending = (id: string, bucket: Pending["bucket"], done = false): Pending => ({
-    id, body: id, owner: "ivan", ghlLocationId: null, ghlLocationName: null, done, bucket,
+    id, body: id, owner: "juan-carlos", ghlLocationId: null, ghlLocationName: null, done, bucket,
     prompt: null, doneAt: null, createdAt: "2026-12-20T18:00:00Z",
   })
   const impl = {
@@ -94,8 +94,14 @@ it("separa lo que falta de lo atorado", () => {
       act({ id: "vieja", status: "curso", day: "2026-12-10" }),
       act({ id: "cita", status: "pendiente", day: "2026-12-29", startsAt: at("2026-12-29") }),
     ],
-    [pending("p1", "semana"), pending("p2", "espera"), pending("p3", "hoy", true)],
-    implementationTrouble([impl, { ...impl, id: "i2", stage: "live" }], today),
+    [
+      pending("p1", "semana"), pending("p2", "espera"), pending("p3", "hoy", true),
+      { ...pending("p4", "semana"), owner: "ivan" }, { ...pending("p5", "espera"), owner: "ivan" },
+    ],
+    implementationTrouble(
+      [impl, { ...impl, id: "i2", stage: "live" }, { ...impl, id: "i3", owner: "Iván Salazar" }],
+      today,
+    ),
     meetingPeriod("2026-12-21"),
     today,
   )
@@ -105,12 +111,18 @@ it("separa lo que falta de lo atorado", () => {
   expect(s.stuck.find((i) => i.id === "i1")).toMatchObject({ person: "isaias", why: "Vencida hace 3 días" })
 })
 
-it("reconoce a la persona por su nombre, sin adivinar", () => {
+it("no sigue a quien quedó fuera, pero lo reconoce", () => {
+  expect(TEAM_IDS).toEqual(["juan-carlos", "isaias"])
   expect(personByName("Iván Salazar Ledezma")).toBe("ivan")
+})
+
+it("reconoce a la persona por su nombre, sin adivinar", () => {
   expect(personByName("JC")).toBe("juan-carlos")
   expect(personByName("Juana")).toBeNull()
   expect(personByName(null)).toBeNull()
 })
+
+const IVAN = "g4lTMmyu0FJpAqbnN4K3"
 
 describe("citas", () => {
   const client = { clientId: "c1", ghlLocationId: null, clientName: "Condesa", internal: false }
@@ -130,7 +142,7 @@ describe("citas", () => {
     expect(fromEvent(next, "Soporte", client, now)).toMatchObject({ status: "pendiente", unverified: false })
   })
   it("no entran las canceladas, a las que no llegaron ni las de otras personas", () => {
-    for (const over of [{ appointmentStatus: "cancelled" }, { appointmentStatus: "noshow" }, { assignedUserId: "z" }]) {
+    for (const over of [{ appointmentStatus: "cancelled" }, { appointmentStatus: "noshow" }, { assignedUserId: "z" }, { assignedUserId: IVAN }]) {
       expect(fromEvent({ ...event, ...over }, "Soporte", client, now)).toBeNull()
     }
   })
@@ -138,8 +150,9 @@ describe("citas", () => {
 
 describe("conversaciones", () => {
   const m = (over: object) => ({
-    id: "m", direction: "outbound" as const, body: "Listo", dateAdded: "2026-12-23T03:00:00Z", contactId: "c", source: "api", ...over,
-  })
+    id: "m", direction: "outbound" as const, body: "Listo", dateAdded: "2026-12-23T03:00:00Z", contactId: "c", source: "api", locationId: "L", ...over,
+  }) as TeamMessage
+  const own = (x: TeamMessage) => ({ key: x.contactId!, name: null })
   it("solo donde el equipo contestó ese día en México", () => {
     const t = workedThreads(
       [
@@ -148,15 +161,78 @@ describe("conversaciones", () => {
         m({ id: "3", contactId: "automatico", source: "workflow" }),
         m({ id: "4", contactId: "otro-dia", dateAdded: "2026-12-23T07:00:00Z" }),
         m({ id: "5", contactId: "pruebas" }),
+        m({ id: "6", contactId: "de-ivan", userId: IVAN }),
       ],
       "2026-12-22",
+      own,
       (id) => id === "pruebas",
     )
-    expect(t.map((x) => x.contactId)).toEqual(["c"])
+    expect(t.map((x) => x.key)).toEqual(["c"])
+  })
+  const ISA = "kzHFmolI07wJYXPPTBNj"
+  const group = () => ({ key: "grupo:condesa", name: "Condesa" })
+  const at = (s: number) => new Date(Date.parse("2026-12-23T03:00:00Z") + s * 1000).toISOString()
+  it("junta las copias de un grupo y se queda con la que dice quién fue", () => {
+    const ask = { direction: "inbound", body: "👤 Ana ([teléfono])\n\n¿Ya quedó?" }
+    const [t] = workedThreads(
+      [
+        m({ id: "1", ...ask }),
+        m({ id: "2", ...ask, contactId: "d", dateAdded: at(20) }),
+        m({ id: "3", dateAdded: at(60) }),
+        m({ id: "4", contactId: "d", locationId: "O", userId: ISA, dateAdded: at(61), body: "Listo\n\n🔁 Sent from another device (1) 🔁" }),
+      ],
+      "2026-12-22", group, () => false,
+    )
+    expect(t.messages.map((x) => [x.id, x.from, x.text])).toEqual([
+      ["1", "cliente: Ana", "¿Ya quedó?"],
+      ["4", "isaias", "Listo"],
+    ])
+    expect(t.contacts).toHaveLength(3)
+  })
+  it("lo que un número del equipo manda al grupo no sale otra vez como del cliente", () => {
+    const run = (text: string) =>
+      workedThreads(
+        [
+          m({ id: "1", userId: ISA, body: text }),
+          m({ id: "2", contactId: "d", direction: "inbound", dateAdded: at(1), body: `👤 Isa R (1)\n\n${text}` }),
+        ],
+        "2026-12-22", group, () => false,
+      )[0].messages.map((x) => x.from)
+    expect(run("Ya quedó conectado el número")).toEqual(["isaias"])
+    expect(run("Ok")).toEqual(["isaias", "cliente: Isa R"])
+  })
+  it("no junta dos mensajes iguales que sí se mandaron dos veces", () => {
+    const ids = (list: TeamMessage[]) =>
+      workedThreads(list, "2026-12-22", group, () => false)[0].messages.map((x) => x.id)
+    expect(ids([m({ id: "1" }), m({ id: "2", dateAdded: at(5) })])).toEqual(["1", "2"])
+    expect(ids([m({ id: "1" }), m({ id: "2", contactId: "d", dateAdded: at(900) })])).toEqual(["1", "2"])
+    // Dos veces, con su copia cada una.
+    expect(
+      ids([
+        m({ id: "1" }), m({ id: "2", dateAdded: at(5) }),
+        m({ id: "3", contactId: "d", dateAdded: at(1) }), m({ id: "4", contactId: "d", dateAdded: at(6) }),
+      ]),
+    ).toEqual(["1", "2"])
+  })
+  it("no cuenta una automatización aunque su copia parezca escrita a mano", () => {
+    const t = workedThreads(
+      [m({ id: "1", source: "workflow" }), m({ id: "2", locationId: "O", userId: ISA, dateAdded: at(2) })],
+      "2026-12-22", group, () => false,
+    )
+    expect(t).toEqual([])
+  })
+  it("separa a quien habla en un grupo de lo que dijo", () => {
+    expect(splitBody("👤 Niki\n\nHola")).toEqual({ speaker: "Niki", text: "Hola" })
+    expect(splitBody("{WA#2} Hola\n\n📱 [Received on JC (1)]")).toEqual({ speaker: null, text: "Hola" })
+    expect(author(m({ direction: "inbound", body: "👤 Ivan Salazar (1)\n\nHola" }))).toBe("otra persona de Lezgo")
+    expect(author(m({ direction: "inbound", body: "👤 Iván Pérez (1)\n\nHola" }))).toBe("cliente: Iván Pérez")
+    expect(author(m({ direction: "inbound" }), "Isaías Ríos")).toBe("isaias")
+    expect(author(m({ direction: "inbound" }), "Juan Carlos Pérez")).toBe("cliente")
   })
   it("sin usuario no dice quién fue", () => {
     expect(author(m({}))).toBe("equipo, sin saber quién")
     expect(author(m({ userId: "kzHFmolI07wJYXPPTBNj" }))).toBe("isaias")
     expect(author(m({ userId: "z" }))).toBe("otra persona de Lezgo")
+    expect(author(m({ userId: IVAN }))).toBe("otra persona de Lezgo")
   })
 })

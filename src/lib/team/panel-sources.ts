@@ -6,7 +6,7 @@ import { db, schema } from "@/db"
 import { listImplementations, listPendings } from "@/lib/repository"
 import { clip, guessKind, type Incoming } from "@/lib/team/activities"
 import { clientIndex, NO_CLIENT } from "@/lib/team/clients"
-import { personByName } from "@/lib/team/people"
+import { isLeftOut, personByName } from "@/lib/team/people"
 import { addDays } from "@/lib/team/week"
 import { dropEvidence, saveIncoming } from "@/lib/team/write"
 import { mexicoDay } from "@/lib/time"
@@ -35,7 +35,8 @@ export async function syncPendings() {
   await dropEvidence(pendings.filter((p) => !p.done && saved.has(pendingRef(p.id))).map((p) => pendingRef(p.id)))
 
   const fresh = pendings.filter(
-    (p) => p.done && p.doneAt && mexicoDay(p.doneAt) >= since && !saved.has(pendingRef(p.id)),
+    (p) =>
+      p.done && !isLeftOut(p.owner) && p.doneAt && mexicoDay(p.doneAt) >= since && !saved.has(pendingRef(p.id)),
   )
   if (fresh.length === 0) return
   const index = await clientIndex()
@@ -117,6 +118,8 @@ async function saveDay(
   day: string,
   evidence: { ref: string; title: string }[],
 ) {
+  const person = personByName(implementation.owner)
+  if (isLeftOut(person)) return
   const [index, before] = await Promise.all([clientIndex(), evidenceOf(implementation.id, day)])
   const all = new Map([...before, ...evidence].map((e) => [e.ref, e.title!]))
   await saveIncoming([
@@ -127,7 +130,7 @@ async function saveDay(
           clientName: implementation.ghlLocationName ?? implementation.name,
         }),
       day,
-      person: personByName(implementation.owner),
+      person,
       body: describe(implementation.name, [...all.values()]),
       kind: "configuracion",
       status: "hecho",

@@ -86,6 +86,7 @@ import {
 import { resolveAccount } from "@/lib/clients/account"
 import { demoTeamActivities } from "@/data/team"
 import type { TeamActivity } from "@/lib/team/activities"
+import { isLeftOut } from "@/lib/team/people"
 import { usageReadings } from "@/data/usage"
 import {
   classifyUsage,
@@ -2181,7 +2182,8 @@ export async function getOpenOutcomes(locationId: string, now: Date) {
 
 /**
  * Lo que trabajó el equipo entre dos días. Con `ready: false` faltan las tablas
- * en Neon. Una subcuenta que se enlazó después ya sale con su cliente.
+ * en Neon. Una subcuenta que se enlazó después ya sale con su cliente. Lo de
+ * quien Equipo no sigue (`isLeftOut`) queda guardado, pero no sale.
  */
 export async function listTeamActivities(
   from: string,
@@ -2213,6 +2215,7 @@ export async function listTeamActivities(
     return {
       ready: true,
       activities: rows
+        .filter((r) => !isLeftOut(r.person))
         .map((r) => ({
           ...r,
           clientId: r.clientId ?? ownerOf.get(r.ghlLocationId ?? "") ?? null,
@@ -2249,7 +2252,8 @@ export async function listTeamCorrections(from: string) {
         .from(schema.teamActivitySources)
         .where(inArray(schema.teamActivitySources.activityId, ids))
     : []
-  return rows.map(({ team_activity_changes: change, team_activities: activity }) => ({
+  const shown = rows.filter((r) => !isLeftOut(r.team_activities.person))
+  return shown.map(({ team_activity_changes: change, team_activities: activity }) => ({
     change,
     activity,
     sources: [...new Set(sources.filter((s) => s.activityId === activity.id).map((s) => s.source))],

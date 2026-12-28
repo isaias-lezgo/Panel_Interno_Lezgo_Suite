@@ -1,6 +1,6 @@
 import "server-only"
 
-import { normalizeName } from "@/lib/clients/match"
+import { normalizeName, phoneKey } from "@/lib/clients/match"
 import { matchLocation } from "@/lib/pendings/board"
 import { namedLocations } from "@/lib/pendings/board-sync"
 import { listClients, listImplementations, listLocationLinks } from "@/lib/repository"
@@ -67,6 +67,12 @@ export async function clientIndex() {
     const found = [...(locationByContact.get(id) ?? [])]
     return found.length === 1 ? byLocation(found[0]) : null
   }
+  /** Los contactos de Operaciones no son los de Lezgo Suite: coincide el teléfono. */
+  const byPhone = (phone: string | null | undefined): ActivityClient | null => {
+    const wanted = phoneKey(phone)
+    const hits = wanted ? clients.filter((c) => phoneKey(c.phone) === wanted) : []
+    return hits.length === 1 ? byClient(hits[0].id) : null
+  }
   const byName = (name: string): ActivityClient => {
     const clean = name.trim().replace(/\s+/g, " ").slice(0, 120)
     if (!clean) return NO_CLIENT
@@ -76,7 +82,7 @@ export async function clientIndex() {
     const hits = clients.filter((c) => [c.name, c.contactName].some((n) => normalizeName(n) === wanted))
     return (hits.length === 1 && byClient(hits[0].id)) || { ...NO_CLIENT, clientName: clean }
   }
-  return { byLocation, byClient, byContact, byName }
+  return { byLocation, byClient, byContact, byPhone, byName }
 }
 
 export type ClientIndex = Awaited<ReturnType<typeof clientIndex>>
