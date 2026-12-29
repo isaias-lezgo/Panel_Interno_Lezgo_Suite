@@ -86,6 +86,9 @@ it("un enlace o un teléfono en el nombre no sale en un mensaje", () => {
   expect(cleanName("JOSÉ ÁNGEL")).toBe("José Ángel")
   expect(cleanName("juan de la Cruz")).toBe("Juan de la Cruz")
   expect(cleanName("Conex !!!")).toBe("Conex")
+  expect(cleanName("𝗔𝗻𝗮 𝗥𝘂𝗶𝘇")).toBe("Ana Ruiz")
+  // Una letra de dos unidades justo en el corte no se parte.
+  expect(encodeURIComponent(cleanName(`${"a".repeat(38)}${"𠀀".repeat(5)}`)!)).toContain("%E2%80%A6")
   expect(cleanName("Ana 🌸 *Ruiz*")).toBe("Ana Ruiz")
   for (const bad of ["", " ", "🌸", "+52 442 123 4567", "gana en promo-x.com", "a@b.mx", "Guest Visitor 12", null]) {
     expect(cleanName(bad), String(bad)).toBeNull()

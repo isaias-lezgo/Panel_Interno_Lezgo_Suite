@@ -61,7 +61,9 @@ export function createCollector() {
  * enlace, un correo o un teléfono en ese campo no es un nombre.
  */
 export function cleanName(name: string | null | undefined): string | null {
+  // NFKC pasa las letras decorativas ("𝗔𝗻𝗮") a letras normales.
   const text = (name ?? "")
+    .normalize("NFKC")
     .replace(/[\p{C}\p{Extended_Pictographic}*_~`"“”{}<>[\]]+/gu, " ")
     .replace(/\s+/g, " ")
     .replace(/^[^\p{L}\d(]+|[^\p{L}\d).]+$/gu, "")
@@ -73,7 +75,9 @@ export function cleanName(name: string | null | undefined): string | null {
     .split(" ")
     .map((w, i) => (i > 0 && PARTICLES.test(w) ? w : w.charAt(0).toUpperCase() + w.slice(1)))
     .join(" ")
-  return cased.length > NAME_MAX ? `${cased.slice(0, NAME_MAX - 1).trimEnd()}…` : cased
+  // Por letras y no por unidades: media letra rompe el JSON y Neon rechaza la foto.
+  const letters = [...cased]
+  return letters.length > NAME_MAX ? `${letters.slice(0, NAME_MAX - 1).join("").trimEnd()}…` : cased
 }
 
 const PARTICLES = /^(de|del|la|las|los|y|e)$/
