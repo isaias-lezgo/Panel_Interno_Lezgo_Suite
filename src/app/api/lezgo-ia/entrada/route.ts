@@ -1,10 +1,12 @@
-import { timingSafeEqual } from "node:crypto"
+import { randomUUID, timingSafeEqual } from "node:crypto"
 
 import { revalidateTag } from "next/cache"
 import { after, NextResponse, type NextRequest } from "next/server"
 
+import { db, schema } from "@/db"
+import { probeShape } from "@/lib/copiloto/probe"
 import { LEZGO_IA_LOCATION_ID } from "@/lib/ghl/lezgo-ia"
-import { LEZGO_SUITE_LOCATION_ID } from "@/lib/ghl/lezgo-suite"
+import { LEZGO_SUITE_LOCATION_ID, OPERACIONES_LOCATION_ID } from "@/lib/ghl/lezgo-suite"
 import { verifyGhlSignature } from "@/lib/ghl/webhook-signature"
 import { answerInbound } from "@/lib/lezgo-ia/reply"
 import { standIns } from "@/lib/lezgo-ia/stand-in"
@@ -73,6 +75,13 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: true, ignored: "Sin contacto." })
   }
 
+  // TEMPORAL: prueba técnica del copiloto. Anota la forma del aviso, no el texto.
+  const shape = probeShape(body)
+  if (shape) {
+    after(() => saveProbe(shape, { signature: bySignature, secret: bySecret }))
+    return NextResponse.json({ ok: true })
+  }
+
   // Probar sin WhatsApp: solo con el secreto, nunca con un aviso de GHL.
   if (bySecret && url.searchParams.get("simular") === "1") {
     return NextResponse.json(await answerInbound(contactId, { simulate: true }))
@@ -105,6 +114,28 @@ export async function POST(request: NextRequest) {
     }
   })
   return NextResponse.json({ ok: true })
+}
+
+/** TEMPORAL: un renglón por aviso, sin quitar repetidos: también se quiere ver si repite. */
+async function saveProbe(
+  shape: NonNullable<ReturnType<typeof probeShape>>,
+  auth: { signature: boolean; secret: boolean },
+) {
+  try {
+    await db?.insert(schema.lezgoIaNotifications).values({
+      id: `copiloto_prueba_${randomUUID()}`,
+      ghlLocationId: OPERACIONES_LOCATION_ID,
+      runId: "copiloto-prueba",
+      key: "webhook:copiloto",
+      kind: "webhook",
+      recipient: "system",
+      recipientName: "Prueba del copiloto",
+      status: auth.signature ? "signed" : "unsigned",
+      body: JSON.stringify({ ...shape, auth }),
+    })
+  } catch (error) {
+    console.error("No se anotó la prueba del copiloto", error)
+  }
 }
 
 /** Lo que tarda un usuario recién creado en salir en la búsqueda de GHL, con margen. */
