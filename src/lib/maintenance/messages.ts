@@ -10,7 +10,8 @@ import { noCollect, type Collect } from "./examples"
 
 export type Sender = "lead" | "person" | "automatic" | "unknown"
 
-export type FailureKind = "meta" | "invalid" | "disconnected" | "funds" | "setup" | "other"
+export type FailureKind =
+  | "meta" | "invalid" | "disconnected" | "recovered" | "unrouted" | "funds" | "setup" | "other"
 
 export type MessageStats = {
   outbound: { person: number; automatic: number; unknown: number }
@@ -20,10 +21,13 @@ export type MessageStats = {
   otherChannels: number
   /**
    * Por qué no se entregaron. `meta`: límite a promocionales; `invalid`: número
-   * sin WhatsApp; `disconnected`: el WhatsApp por QR se cayó; `funds`: sin saldo;
+   * sin WhatsApp; `disconnected`: un número por QR no está conectado; `recovered`:
+   * se cayó y ya volvió; `unrouted`: no supo de qué número salir; `funds`: sin saldo;
    * `setup`: algo mal armado, como una plantilla con el archivo equivocado.
    */
   failed: Record<FailureKind, number>
+  /** De los `unrouted`, los automáticos a quien solo escribió por Messenger o Instagram. */
+  unroutedSocial?: number
   inbound: number
   inboundOffHours: number
   /** Conversaciones que esperaban respuesta y ya se sabe si llegó en 24 h. */
@@ -107,9 +111,11 @@ export function median(values: number[]): number | null {
 function failureKind(error: unknown): FailureKind {
   const text = plain(typeof error === "string" ? error : (JSON.stringify(error) ?? ""))
   if (/healthy ecosystem|part of an experiment|stop receiving marketing/.test(text)) return "meta"
-  if (/not connected|no connected instances|could not select a whatsapp number/.test(text)) {
+  if (/not connected|no connected instances/.test(text)) {
     return "disconnected"
   }
+  // No dice que esté caído: pasa con los demás números funcionando.
+  if (/could not select a whatsapp number/.test(text)) return "unrouted"
   if (/insufficient funds/.test(text)) return "funds"
   if (/please share a link containing|no numbers available/.test(text)) return "setup"
   if (/active whatsapp account|no phone number|not a valid|message undeliverable/.test(text)) {
@@ -134,7 +140,9 @@ export function summarizeMessages(
     outbound: { person: 0, automatic: 0, unknown: 0 },
     whatsappApi: 0,
     otherChannels: 0,
-    failed: { meta: 0, invalid: 0, disconnected: 0, funds: 0, setup: 0, other: 0 },
+    failed: {
+      meta: 0, invalid: 0, disconnected: 0, recovered: 0, unrouted: 0, funds: 0, setup: 0, other: 0,
+    },
     inbound: 0,
     inboundOffHours: 0,
     waiting: 0,
@@ -148,6 +156,18 @@ export function summarizeMessages(
   const writers = new Set<string>()
   const optOuts = new Set<string>()
   const threads = new Map<string, GhlMessage[]>()
+  /** Por dónde escribió cada contacto. */
+  const social = new Set<string>()
+  const phone = new Set<string>()
+  const unrouted: string[] = []
+  // Lo último que pasó por un WhatsApp por QR: después de eso, ya no estaba caído.
+  const alive = messages.reduce(
+    (last, m) =>
+      /CUSTOM/.test(m.messageType ?? "") && m.status !== "failed" && m.dateAdded > last
+        ? m.dateAdded
+        : last,
+    "",
+  )
 
   for (const m of messages) {
     // Una llamada que entra no espera un mensaje; una que sale sí cuenta como respuesta.
@@ -161,6 +181,7 @@ export function summarizeMessages(
       if (!isBusinessTime(m.dateAdded, timezone)) stats.inboundOffHours++
       const who = m.contactId ?? thread
       writers.add(who)
+      ;(/FACEBOOK|INSTAGRAM/.test(m.messageType ?? "") ? social : phone).add(who)
       if (isOptOut(m.body)) {
         optOuts.add(who)
         collect("B2.piden", m.contactId, Date.parse(m.dateAdded), m.dateAdded)
@@ -171,11 +192,17 @@ export function summarizeMessages(
     if (m.messageType === "TYPE_WHATSAPP") stats.whatsappApi++
     else stats.otherChannels++
     if (m.status === "failed") {
-      const kind = failureKind(m.error)
+      const reason = failureKind(m.error)
+      // "No connected instances" son todos los números; "is not connected", solo uno.
+      const everyone = /no connected instances/.test(plain(String(m.error)))
+      const kind = everyone && m.dateAdded < alive ? "recovered" : reason
+      if (kind === "unrouted" && senderOf(m) === "automatic") unrouted.push(m.contactId ?? thread)
       stats.failed[kind]++
       collect(`S1.${kind}`, m.contactId, Date.parse(m.dateAdded), m.dateAdded)
     }
   }
+
+  stats.unroutedSocial = unrouted.filter((id) => social.has(id) && !phone.has(id)).length
 
   const inHours: number[] = []
   const offHours: number[] = []

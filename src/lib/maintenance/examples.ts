@@ -106,6 +106,8 @@ export function nameExamples(
 
 const failureOf: Record<string, FailureKind> = {
   "S1.desconectado": "disconnected",
+  "S1.caida": "recovered",
+  "S1.sin_numero": "unrouted",
   "S1.saldo": "funds",
   "S1.configuracion": "setup",
 }

@@ -627,7 +627,11 @@ leyendo pláticas. El diseño, con umbrales y porqués, está en
   distingue `workflow`, `ai`, `campaign` y `bulk_actions`, pero `app` sin
   `userId` es ambiguo (celular ligado o bot externo). `messages/export` acepta
   `limit=500` y pagina con cursor. Un mensaje fallido trae en `error` el motivo:
-  de ahí se sabe que un WhatsApp está desconectado o sin saldo. `/workflows/`
+  de ahí se sabe si no hay saldo o si un WhatsApp falla. Los tres de GoGHL no
+  dicen lo mismo (29 de diciembre de 2026): 104 es un número sin conectar; 101, que
+  se cayeron todos (y si después pasó algo, ya volvió); 106, que no supo de qué
+  número salir, típico de una automatización que le manda WhatsApp a quien
+  escribió por Messenger o Instagram. Leer el 106 como desconexión fue un error. `/workflows/`
   responde 401 con la app. Con muchas lecturas seguidas GHL contesta 429 desde su
   buscador: esa subcuenta no guarda foto y la siguiente llamada la reintenta.
   Hasta 100 contactos se leen en una llamada con `POST /contacts/search` y el

@@ -122,7 +122,29 @@ describe("summarizeMessages", () => {
         failed("You provided application/pdf. Please share a link containing image/png"),
         failed({ message: "token expired" }),
       ]).failed,
-    ).toEqual({ meta: 1, invalid: 3, disconnected: 3, funds: 1, setup: 1, other: 1 })
+    ).toEqual({ meta: 1, invalid: 3, disconnected: 2, recovered: 0, unrouted: 1, funds: 1, setup: 1, other: 1 })
+  })
+
+  it("si algo pasó después por WhatsApp, ya no está desconectado", () => {
+    const failed = (error: string, minute = 0, extra = {}) =>
+      out({ status: "failed", error, messageType: "TYPE_CUSTOM_SMS", ...extra }, minute)
+    const down = failed("Error 101: No connected instances found!")
+    const ok = (minute: number) => out({ messageType: "TYPE_CUSTOM_SMS" }, minute)
+    expect(stats([down, ok(5)]).failed).toMatchObject({ disconnected: 0, recovered: 1 })
+    expect(stats([ok(-5), down]).failed).toMatchObject({ disconnected: 1, recovered: 0 })
+    // Que salga por otro número no conecta el que falló.
+    expect(stats([failed("Error 104: WhatsApp number 52 is not connected."), ok(5)]).failed.disconnected).toBe(1)
+  })
+
+  it("un WhatsApp automático a quien escribió por Instagram no es una desconexión", () => {
+    const lost = (contactId: string) => out({
+      status: "failed", error: "Error 106: Could not select a WhatsApp number to send the message!",
+      messageType: "TYPE_CUSTOM_SMS", source: "workflow", contactId, conversationId: contactId,
+    }, 1)
+    const wrote = (contactId: string, messageType: string) => msg("inbound", 0, { contactId, conversationId: contactId, messageType })
+    const s = stats([wrote("ig", "TYPE_INSTAGRAM"), lost("ig"), wrote("wa", "TYPE_WHATSAPP"), lost("wa")])
+    expect(s.failed).toMatchObject({ disconnected: 0, unrouted: 2 })
+    expect(s.unroutedSocial).toBe(1)
   })
 
   it("cuenta contactos, canales y a quien pide que no le escriban", () => {

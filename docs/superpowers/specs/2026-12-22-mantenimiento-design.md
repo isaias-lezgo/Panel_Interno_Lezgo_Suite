@@ -46,8 +46,8 @@ Lecturas con la app OAuth en 5 subcuentas de distinto tamaño, solo conteos. Hay
   externo. Contarlo como humano falsearía el tiempo de respuesta.
 - **Fallidos:** traen `status: "failed"` y el motivo en `error`. En la
   cartera completa aparecieron límites de Meta, números sin WhatsApp, **WhatsApp por
-  QR desconectado** ("is not connected", "No connected instances", "Could not select
-  a WhatsApp number"), **falta de saldo** ("insufficient funds") y plantillas con el
+  QR desconectado** ("is not connected", "No connected instances"), WhatsApp que no
+  supo de qué número salir ("Could not select a WhatsApp number"), **falta de saldo** ("insufficient funds") y plantillas con el
   archivo equivocado. La desconexión sí se puede detectar.
 - **Oportunidades:** traen `lastStageChangeAt`, `assignedTo`, `source` y, en
   casi todas las perdidas, `lostReasonId`. Varias cuentas tienen cero ganadas.
@@ -184,7 +184,7 @@ cuenta.
 
 | Id | Señal | Regla | Recomendación |
 |---|---|---|---|
-| S1 | Mensajes fallidos | Grave y nos toca: 3 fallos o más por WhatsApp desconectado, o por falta de saldo. Alerta y nos toca: 5 por una automatización mal armada. Si no, ≥ 5 % de lo enviado y 5 o más; grave ≥ 20 % | Reconectar, recargar o corregir nosotros; límite de Meta → bajar promociones; número sin WhatsApp → limpiar base |
+| S1 | Mensajes fallidos | Grave y nos toca: 3 fallos o más por un número sin conectar, o por falta de saldo. Alerta y nos toca: 3 porque no supo de qué número salir, o porque el WhatsApp se cayó y ya volvió (corregido el 29 de diciembre de 2026: antes todo eso salía como desconectado). Alerta y nos toca: 5 por una automatización mal armada. Si no, ≥ 5 % de lo enviado y 5 o más; grave ≥ 20 % | Reconectar, recargar o corregir nosotros; límite de Meta → bajar promociones; número sin WhatsApp → limpiar base |
 | S2 | Pagaron algo que no usan | Implementación en producción, sin cambios hace más de 30 días y sin rastro en 7 días: su nombre o un punto marcado menciona bot, IA o automatización y no hay mensajes `workflow` ni `ai`; o tiene "WhatsApp API" marcado y no hay mensajes `TYPE_WHATSAPP` | Sesión de reactivación |
 
 S2 solo afirma esos dos casos y siempre es alerta. El panel no guarda cuándo

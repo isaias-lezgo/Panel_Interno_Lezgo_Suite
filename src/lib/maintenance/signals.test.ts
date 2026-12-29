@@ -25,7 +25,7 @@ const healthy = (): MaintenanceStats => ({
   messages: {
     outbound: { person: 100, automatic: 100, unknown: 0 },
     whatsappApi: 200, otherChannels: 0,
-    failed: { meta: 0, invalid: 0, disconnected: 0, funds: 0, setup: 0, other: 0 },
+    failed: { meta: 0, invalid: 0, disconnected: 0, recovered: 0, unrouted: 0, funds: 0, setup: 0, other: 0 },
     inbound: 100, inboundOffHours: 40,
     waiting: 100, unanswered24h: 0, medianReplyMin: 5, medianOffHoursMin: 10,
     byUser: {
@@ -283,4 +283,20 @@ describe("signalDay", () => {
     expect(at("C1.automatizaciones", (r) => { r.messages.outbound = { person: 5, automatic: 0, unknown: 90 } })).toBe("no se sabe")
     expect(at("C1.automatizaciones", () => {})).toBe("limpio")
   })
+})
+
+it("un WhatsApp que no supo de qué número salir no se llama desconectado", () => {
+  const at = (failed: object, unroutedSocial = 0) =>
+    found(run((r) => { Object.assign(r.messages.failed, failed); r.messages.unroutedSocial = unroutedSocial }), "S1")
+  expect(at({ unrouted: 5 }, 5)).toMatchObject({ condition: "S1.sin_numero", severity: "warn", audience: "us" })
+  expect(at({ unrouted: 5 }, 5)?.text).toContain("Messenger o Instagram")
+  expect(at({ unrouted: 5 }, 1)?.text).not.toContain("Instagram")
+  expect(at({ recovered: 4 })).toMatchObject({ condition: "S1.caida", severity: "warn" })
+  expect(at({ unrouted: 5, disconnected: 3 })?.condition).toBe("S1.desconectado")
+  // Las fotos viejas no traen estos dos conteos.
+  const old = run((r) => {
+    const { meta, invalid, disconnected, funds, setup, other } = r.messages.failed
+    r.messages.failed = { meta, invalid, disconnected, funds, setup, other } as typeof r.messages.failed
+  })
+  expect(found(old, "S1")).toBeUndefined()
 })

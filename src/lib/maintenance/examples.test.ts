@@ -105,7 +105,7 @@ it("asesores, etapas y motivo principal salen de la lectura", () => {
     funnel: { ownerIds: ["u2"], unusedStages: ["Visita"] },
     messages: {
       byUser: { u1: user(300), u2: user(10), u9: user(900, 2) },
-      failed: { meta: 1, invalid: 5, disconnected: 0, funds: 0, setup: 0, other: 0 },
+      failed: { meta: 1, invalid: 5, disconnected: 0, recovered: 0, unrouted: 0, funds: 0, setup: 0, other: 0 },
     },
     examples: { "S1.invalid": [{ name: "Eva", contactId: "e" }] },
   } as unknown as MaintenanceStats

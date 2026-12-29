@@ -64,7 +64,7 @@ export type SignalInfo = {
 export const SIGNALS: Record<SignalId, SignalInfo> = {
   X2: { title: "Leads calientes ignorados", tier: 3, solution: "X2", rule: "Claude encontró al menos 2 conversaciones con precio, crédito o visita sin respuesta" },
   R1: { title: "Tardan o no responden", tier: 3, solution: "bot", rule: "En 7 días: mediana de respuesta de más de 1 h en horario hábil, o 25% de las conversaciones sin respuesta en 24 h" },
-  S1: { title: "Mensajes fallidos", tier: 3, solution: "S1", rule: "En 7 días: 3 fallos por WhatsApp desconectado o falta de saldo, o 5% o más de lo enviado sin entregar" },
+  S1: { title: "Mensajes fallidos", tier: 3, solution: "S1", rule: "En 7 días: 3 fallos porque el WhatsApp se cayó, no supo de qué número salir o no había saldo; 5 por una automatización mal armada; o 5% o más de lo enviado sin entregar" },
   R4: { title: "Un solo intento de contacto", tier: 3, solution: "seguimiento", rule: "De los leads de hace 8 a 21 días que no contestaron, a 60% o más se les escribió un solo día" },
   R2: { title: "Sin respuesta fuera de horario", tier: 3, solution: "bot", rule: "30% o más de los mensajes llega fuera de horario y espera más de 3 h" },
   L2: { title: "Un origen se apagó", tier: 3, solution: "L2", rule: "Un origen que traía 20 leads o más lleva 7 días en cero y los demás siguen igual" },
@@ -721,16 +721,25 @@ export function evaluate(r: MaintenanceStats, ctx: SignalContext): Evaluation {
         make({
           condition, value, severity, text, format: "count", base: sent, paragraph: "", audience: "us",
         })
-      const { disconnected, funds, setup } = m.failed
-      if (disconnected >= L.S1.ours) {
-        return [ours("S1.desconectado", disconnected, "critical", "WhatsApp desconectado: {cifra} mensajes no salieron")]
-      }
-      if (funds >= L.S1.ours) {
-        return [ours("S1.saldo", funds, "critical", "Sin saldo: {cifra} mensajes no salieron")]
-      }
-      if (setup >= L.S1.count) {
-        return [ours("S1.configuracion", setup, setup >= L.S1.many ? "critical" : "warn", "Una automatización está mal armada: {cifra} mensajes no salieron")]
-      }
+      // Las fotos anteriores al 29 de diciembre de 2026 no separan estos dos.
+      const { disconnected, funds, setup, unrouted = 0, recovered = 0 } = m.failed
+      const size = (n: number) => (n >= L.S1.many ? ("critical" as const) : ("warn" as const))
+      const social = (m.unroutedSocial ?? 0) * 2 >= unrouted
+      const known = [
+        disconnected >= L.S1.ours &&
+          ours("S1.desconectado", disconnected, "critical", "Un número de WhatsApp no está conectado: {cifra} mensajes no salieron"),
+        funds >= L.S1.ours &&
+          ours("S1.saldo", funds, "critical", "Sin saldo: {cifra} mensajes no salieron"),
+        setup >= L.S1.count &&
+          ours("S1.configuracion", setup, size(setup), "Una automatización está mal armada: {cifra} mensajes no salieron"),
+        unrouted >= L.S1.ours &&
+          ours("S1.sin_numero", unrouted, size(unrouted), social
+            ? "Una automatización le manda WhatsApp a quien escribió por Messenger o Instagram: {cifra} mensajes no salieron"
+            : "GoHighLevel no supo desde qué número mandar {cifra} WhatsApp y no salieron"),
+        recovered >= L.S1.ours &&
+          ours("S1.caida", recovered, "warn", "Su WhatsApp se cayó y ya volvió: {cifra} mensajes no salieron"),
+      ].filter((f) => f !== false)
+      if (known.length > 0) return known
       const failed = Object.values(m.failed).reduce((s, n) => s + n, 0)
       const share = pct(failed, sent)
       if (failed < L.S1.count || share < L.S1.warn * 100) return []
@@ -738,7 +747,9 @@ export function evaluate(r: MaintenanceStats, ctx: SignalContext): Evaluation {
       const why = {
         meta: "WhatsApp frenó los promocionales",
         invalid: "números sin WhatsApp",
-        disconnected: "WhatsApp desconectado",
+        disconnected: "un número de WhatsApp sin conectar",
+        recovered: "su WhatsApp se cayó un rato",
+        unrouted: "no supo desde qué número salir",
         funds: "sin saldo",
         setup: "una automatización mal armada",
         other: "motivo por revisar",
