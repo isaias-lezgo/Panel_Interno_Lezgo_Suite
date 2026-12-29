@@ -15,6 +15,7 @@ import {
 import type { PendingBucket } from "@/lib/pendings/buckets"
 import type { BoardState } from "@/lib/pendings/board"
 
+import type { CleanupReading, Decision } from "../lib/cleanup/rules"
 import type { UsageReading, UsageStatus } from "../lib/clients/usage"
 import type { MaintenanceReading } from "../lib/maintenance/reading"
 import type { ReviewSignal, SampleRef } from "../lib/maintenance/review-types"
@@ -586,4 +587,22 @@ export const newClientSettings = pgTable("new_client_settings", {
   operations: jsonb("operations").$type<string[]>(),
   users: jsonb("users").$type<Person[]>().notNull().default([]),
   scannedAt: timestamp("scanned_at", { withTimezone: true, mode: "string" }),
+})
+
+/**
+ * Limpieza de subcuentas: una fila por subcuenta de la agencia, tenga o no
+ * cliente. `reading` es la última lectura de GHL; el grupo se deduce al
+ * mostrar en `src/lib/cleanup/rules.ts`. `decision` y `note` son del equipo y
+ * la lectura no las toca. `gone` = ya no existe en la agencia.
+ */
+export const locationCleanup = pgTable("location_cleanup", {
+  ghlLocationId: text("ghl_location_id").primaryKey(),
+  name: text("name").notNull(),
+  dateAdded: timestamp("date_added", { withTimezone: true, mode: "string" }),
+  gone: boolean("gone").notNull().default(false),
+  reading: jsonb("reading").$type<CleanupReading>(),
+  readAt: timestamp("read_at", { withTimezone: true, mode: "string" }),
+  decision: text("decision").$type<Decision>(),
+  note: text("note"),
+  decidedAt: timestamp("decided_at", { withTimezone: true, mode: "string" }),
 })

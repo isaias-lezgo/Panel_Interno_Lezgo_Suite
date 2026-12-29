@@ -21,7 +21,8 @@ Resuelve cinco cosas:
    actualiza y elimina** registros en GoHighLevel a través de su API.
 
 Hay además tres vistas: **Clientes nuevos**, que sigue los primeros 7 días de cada
-subcuenta; **Equipo**, lo que trabajó cada quien por día y por cliente; y
+subcuenta; **Equipo**, lo que trabajó cada quien por día y por cliente;
+**Limpieza**, las subcuentas que ya nadie paga ni usa; y
 **Lezgo IA**, el asistente que cuida los
 leads de los equipos de nuestros clientes. Está en pruebas.
 
@@ -35,7 +36,7 @@ subcuenta tiene un solo dueño. Ese es el eje del modelo de datos: la tabla
 estados vacíos, respuestas del copiloto. Los identificadores del código
 (variables, tipos, rutas de archivo, nombres de herramientas del agente) siguen
 en inglés; las rutas de la app sí están en español (`/clientes`, `/clientes-nuevos`,
-`/implementaciones`, `/pendientes`, `/equipo`, `/facturacion`, `/copiloto`, `/lezgo-ia`,
+`/implementaciones`, `/pendientes`, `/equipo`, `/limpieza`, `/facturacion`, `/copiloto`, `/lezgo-ia`,
 `/ajustes`).
 
 Registro: directo, sin relleno, en el mismo tono que usaría un colega del
@@ -66,6 +67,7 @@ src/
       implementaciones/ Tablero por etapa
       pendientes/       Tablero: para hoy, esta semana, esperando
       equipo/           Lo trabajado en la semana, por persona y por cliente
+      limpieza/         Subcuentas que se pueden borrar
       facturacion/      Cobros y facturas
       copiloto/         Chat con el agente
       lezgo-ia/         Vista previa del producto de IA
@@ -83,6 +85,7 @@ src/
     repository.ts       ÚNICA superficie de lectura de datos
     clients/            Agrupación por contacto, auto-enlace, sync, cuenta y uso
     maintenance/        Lectura diaria, señales, tandas y revisión de Claude
+    cleanup/            Qué subcuentas se pueden borrar
     new-clients/        Pasos, detección, vendedor y alerta de 48 horas
     implementations/    Plantilla de checklist y semáforo de entrega
     pendings/columns.ts Reparte los pendientes en columnas
@@ -318,6 +321,24 @@ alta ni arrastra: el estado lo dan los datos.
   Las cuatro tablas `new_client*` se crearon con `drizzle/clientes-nuevos.sql`,
   idénticas al esquema. No escribe en GHL ni en Stripe.
 
+**Limpieza.** `/limpieza` (`src/lib/cleanup/`) dice qué subcuentas de la agencia se
+pueden borrar, tengan o no cliente. **El panel no borra nada**: el equipo decide aquí y
+la borra en GHL; en la siguiente lectura sale sola (`gone`). Tres grupos que deduce
+`classifyCleanup` (`rules.ts`) al mostrar: se puede borrar, revisar antes y conservar.
+- **Ante la duda, a revisar.** Solo sale como borrable la que se leyó bien hace menos de
+  2 días, sin suscripción viva ni cliente activo, y además desactivada o con 20 contactos
+  o menos y más de 60 días sin contactos nuevos ni mensajes. Si Stripe no responde, no
+  sale ninguna. Pendientes abiertos, implementaciones sin terminar, nombre de Lezgo o
+  una suscripción a su nombre que no dice qué paga la mandan a revisar.
+- La suscripción se busca por `subcuenta_id` aunque nadie la haya enlazado: así se vio
+  que "Sahai Base de datos" sí la pagan.
+- Una desactivada responde 400 "Location is not active" y GHL no deja contar sus
+  contactos: hay que reactivarla para exportarlos. La vista lo avisa.
+- La lectura (`sync.ts`) corre a las 4:45 am con `limpieza-de-subcuentas` de Vercel
+  (`/api/limpieza/cron`) o con "Actualizar"; tarda unos 15 s. La decisión y la nota viven
+  en la misma fila de `location_cleanup` y la lectura no las toca. La tabla se creó con
+  `drizzle/limpieza.sql`, idéntica al esquema.
+
 **Pendientes.** Lo ligero al lado de las implementaciones: una frase y, si
 viene al caso, la subcuenta de la que es (`pendings`). Sin fecha ni
 checklist — lo que necesita eso es una implementación. Cada pendiente es de
@@ -462,10 +483,10 @@ solo propone una a quien no tiene ninguna; el resto se agrega a mano en la ficha
 lo archiva (`excluded`). Un `sub_` o una subcuenta que ya tiene dueño no se
 ofrece a otro.
 
-El panel escribe poco y **a Neon (y a Blob)**. Son siete cosas: los
+El panel escribe poco y **a Neon (y a Blob)**. Son ocho cosas: los
 enlaces (suscripción de Stripe y subcuenta), las implementaciones con su
 checklist y sus notas, los clientes nuevos, los pendientes, las actividades del
-equipo, la foto diaria de uso y las líneas de Lezgo IA. Las escrituras a GHL son
+equipo, la foto diaria de uso, las decisiones de Limpieza y las líneas de Lezgo IA. Las escrituras a GHL son
 los WhatsApp de Lezgo IA, los contactos del
 padrón en la subcuenta Lezgo IA y, solo con
 `LEZGO_IA_WRITE_ACTIONS=1`, las tareas y los perdidos que pide un asesor.
@@ -937,7 +958,7 @@ pnpm build        # build de producción
 pnpm start        # sirve el build
 pnpm typecheck    # tsc --noEmit
 pnpm lint         # eslint
-pnpm test         # vitest, 55 archivos: Stripe y cobranza, clientes, clientes nuevos, filtros, uso de cuentas, mantenimiento, entregas, pendientes, equipo, Lezgo IA, ritmo de GHL, hora, reintento y sesión
+pnpm test         # vitest, 57 archivos: Stripe y cobranza, clientes, clientes nuevos, filtros, uso de cuentas, mantenimiento, entregas, pendientes, equipo, Lezgo IA, ritmo de GHL, hora, reintento y sesión
 pnpm db:push      # aplica el esquema a Neon — interactivo, necesita TTY
 pnpm db:generate  # escribe el SQL de la migración en drizzle/
 pnpm db:seed      # carga src/data/demo.ts en Neon — VACÍA las tablas primero
@@ -993,7 +1014,7 @@ devuelven un error explicado en la interfaz.
   de GHL o `LEZGO_IA_WEBHOOK_SECRET`, y el `GET` a `/api/lezgo-ia/cron`,
   `/api/lezgo-ia/cron/rapida`, `/api/lezgo-ia/padron/cron`,
   `/api/clientes/uso/cron`, `/api/clientes/mantenimiento/cron`,
-  `/api/clientes-nuevos/cron` y `/api/equipo/cron`, que exigen
+  `/api/clientes-nuevos/cron`, `/api/limpieza/cron` y `/api/equipo/cron`, que exigen
   `CRON_SECRET` (`src/lib/cron-auth.ts`), y `/api/mcp`, que exige
   `PANEL_MCP_TOKEN` (`src/lib/mcp/auth.ts`). En producción, sin `PANEL_PASSWORD` no
   entra nadie. La protección de Vercel del proyecto es la estándar, que **no**

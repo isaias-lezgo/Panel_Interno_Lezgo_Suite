@@ -17,8 +17,10 @@ import {
   type GhlContact,
 } from "@/lib/ghl/client"
 import { locationToken, oauthConfigured } from "@/lib/ghl/oauth"
+import { LEZGO_IA_LOCATION_ID } from "@/lib/ghl/lezgo-ia"
 import {
   LEZGO_SUITE_LOCATION_ID,
+  OPERACIONES_LOCATION_ID,
   lezgoSuite,
   lezgoSuiteEnabled,
 } from "@/lib/ghl/lezgo-suite"
@@ -87,7 +89,15 @@ import { resolveAccount } from "@/lib/clients/account"
 import { demoTeamActivities } from "@/data/team"
 import type { TeamActivity } from "@/lib/team/activities"
 import { isLeftOut } from "@/lib/team/people"
+import { demoCleanup } from "@/data/cleanup"
 import { usageReadings } from "@/data/usage"
+import {
+  classifyCleanup,
+  lastActivity,
+  type CleanupBoard,
+  type CleanupInput,
+  type CleanupRow,
+} from "@/lib/cleanup/rules"
 import {
   classifyUsage,
   shiftDay,
@@ -858,6 +868,107 @@ export async function getUsageBoard(rows: ClientRow[]): Promise<UsageBoard> {
         },
       ]
     }),
+  }
+}
+
+/**
+ * Todas las subcuentas de la agencia, con lo que dice si se pueden borrar. La
+ * lectura de GHL sale de Neon (`src/lib/cleanup/sync.ts`); las suscripciones,
+ * los clientes y los pendientes son los de hoy.
+ */
+export async function getCleanupBoard(now = new Date()): Promise<CleanupBoard> {
+  const internalIds = new Set([
+    LEZGO_SUITE_LOCATION_ID,
+    OPERACIONES_LOCATION_ID,
+    LEZGO_IA_LOCATION_ID,
+  ])
+  const toRow = (
+    input: CleanupInput,
+    portfolio: PortfolioSubscription[] | null,
+    extra: Pick<CleanupRow, "client" | "decision" | "note">,
+  ): CleanupRow => ({
+    ...classifyCleanup(input, { portfolio, internalIds, now }),
+    id: input.id,
+    name: input.name,
+    contacts: input.reading?.contacts ?? null,
+    inactive: input.reading?.access === "inactive",
+    lastActivityAt: lastActivity(input.reading),
+    ...extra,
+  })
+
+  if (!db) {
+    return {
+      readAt: now.toISOString(),
+      warnings: [],
+      rows: demoCleanup(now).map((i) =>
+        toRow(i, [], { client: i.client && { ...i.client, slug: "" }, decision: null, note: null }),
+      ),
+    }
+  }
+
+  const table = schema.locationCleanup
+  let saved: (typeof table.$inferSelect)[]
+  try {
+    saved = await db.select().from(table).where(eq(table.gone, false))
+  } catch (error) {
+    if (!isMissingTable(error)) throw error
+    return {
+      rows: [],
+      readAt: null,
+      warnings: ["Falta la tabla de limpieza en Neon: aplica drizzle/limpieza.sql."],
+    }
+  }
+  const [clients, links, subLinks, { list, error: stripeError }, pendings, implementations, fresh] =
+    await Promise.all([
+      listClients(),
+      listLocationLinks(),
+      listSubscriptionLinks(),
+      portfolioOrNull(),
+      listPendings(),
+      db
+        .select({ id: schema.implementations.ghlLocationId, stage: schema.implementations.stage })
+        .from(schema.implementations),
+      db
+        .select({ id: schema.newClients.ghlLocationId })
+        .from(schema.newClients)
+        .where(eq(schema.newClients.status, "active")),
+    ])
+  // Sin Stripe no se puede decir que nadie la paga: nada sale como borrable.
+  const portfolio = stripeError || !stripeEnabled() ? null : list
+  const payments = paymentByLocation(subLinks, links, list)
+  const clientById = new Map(clients.map((c) => [c.id, c]))
+  const ownerOf = new Map(links.map((l) => [l.ghlLocationId, clientById.get(l.clientId)]))
+  const onboarding = new Set(fresh.map((f) => f.id))
+
+  return {
+    readAt: saved.flatMap((r) => (r.readAt ? [isoOf(r.readAt)] : [])).sort().at(-1) ?? null,
+    warnings: portfolio
+      ? []
+      : ["No se pudo leer Stripe. Hasta que responda, ninguna subcuenta sale como borrable."],
+    rows: saved
+      .map((r) => {
+        const id = r.ghlLocationId
+        const c = ownerOf.get(id)
+        const client = c ? { name: c.name, slug: c.slug, orphaned: c.orphaned } : null
+        return toRow(
+          {
+            id,
+            name: r.name,
+            dateAdded: r.dateAdded && isoOf(r.dateAdded),
+            reading: r.reading,
+            readAt: r.readAt && isoOf(r.readAt),
+            client,
+            payment: payments.get(id) ?? null,
+            onboarding: onboarding.has(id),
+            openPendings: pendings.filter((p) => p.ghlLocationId === id && !p.done).length,
+            openImplementations: implementations.filter((i) => i.id === id && i.stage !== "live")
+              .length,
+          },
+          portfolio,
+          { client, decision: r.decision, note: r.note },
+        )
+      })
+      .sort((a, b) => a.name.localeCompare(b.name, "es")),
   }
 }
 

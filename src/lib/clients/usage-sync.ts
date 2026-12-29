@@ -39,7 +39,7 @@ const NOTHING = {
   lastTeamMessageAt: null,
 }
 
-function accessFrom(error: GhlError): UsageAccess {
+export function accessFrom(error: GhlError): UsageAccess {
   if (/not active/i.test(error.message)) return "inactive"
   if (/location not found/i.test(error.message)) return "missing"
   return "denied"
