@@ -5,6 +5,7 @@ import type { Advisor, Pipeline } from "@/data/lezgo-ia"
 import { defaultAccountConfig, rehearsalConfig, type AccountConfig } from "./config"
 import {
   composeMessage,
+  mergeDeliveries,
   detectAlerts,
   emailHtml,
   hotSignals,
@@ -153,24 +154,21 @@ describe("detectAlerts", () => {
     expect(at("18:00")).toEqual([])
   })
 
-  it("el resumen cuida el singular, declara lo que no leyó y lo que nadie recibe", () => {
+  it("el resumen nombra lo urgente con su asesor y cuenta el resto", () => {
     const acc = account({ settings: { dailySummary: { enabled: true, option: "09:00" } } })
-    acc.advisors.ana.alerts = false
-    const alerts = detectAlerts({
-      now,
-      account: acc,
-      pipelines,
-      advisors,
-      opportunities: [opp({ createdAt: ago(45 * MIN), firstContactAt: null })],
-      totalOpen: 1234,
-    })
-    expect(alerts.at(-1)?.line).toBe(
+    const silent = { lastMessageAt: ago(3 * DAY), lastDirection: "outbound" as const }
+    const alerts = detect(
       [
-        "1234 oportunidades abiertas; revisé 1, 1 nueva en las últimas 24 h",
-        "1 lead nuevo sin primer contacto",
-        "1 aviso no sale: es de asesores con los avisos apagados",
-      ].join("\n"),
+        opp({ id: "o1", contactId: "c1", createdAt: ago(45 * MIN), firstContactAt: null }),
+        opp({ id: "o2", contactId: "c2", createdAt: ago(9 * DAY), conversation: silent }),
+      ],
+      acc,
     )
+    expect(alerts.at(-1)?.line.split("\n")).toEqual([
+      "1 lead nuevo en las últimas 24 h",
+      "• Juan Ruiz: entró hace 45 min, nadie le ha escrito (Ana)",
+      "Además: 1 lead sin contestar",
+    ])
   })
 })
 
@@ -311,25 +309,6 @@ describe("recordatorio de visita", () => {
     })
     expect(plan.deliveries).toEqual([])
     expect(plan.skipped).toMatchObject([{ reason: "ajuste-apagado" }])
-  })
-})
-
-describe("resumen con periodo vigilado y visitas", () => {
-  it("dice qué periodo vigila cuando lo que quedó fuera es lo más viejo", () => {
-    const alerts = detectAlerts({
-      now,
-      account: account({ settings: { dailySummary: { enabled: true, option: "09:00" } } }),
-      pipelines,
-      advisors,
-      opportunities: [opp({ id: "o1", createdAt: ago(10 * DAY) }), opp({ id: "o2", createdAt: ago(40 * DAY) })],
-      totalOpen: 3030,
-      watchDays: 90,
-      appointments: [],
-    })
-    expect(alerts.at(-1)?.line.split("\n")).toEqual([
-      "3030 oportunidades abiertas; vigilo las 2 de los últimos 90 días, 0 nuevas en las últimas 24 h",
-      "Ningún lead pide atención",
-    ])
   })
 })
 
@@ -475,8 +454,57 @@ describe("composeMessage", () => {
       sentKeys: new Set(),
     }).deliveries
     const text = composeMessage({ delivery, voice: null, test: false, offer: { replies: true, writes: true } })
-    expect(text).toContain("Asígnalos a un asesor para que hoy les escriba.")
+    expect(text).toContain("Asígnalos hoy a un asesor.")
     expect(text).toContain("los leads de cualquier asesor")
+  })
+})
+
+describe("un aviso cabe en un WhatsApp", () => {
+  const delivery = (n: number, line = (i: number) => `Lead ${i} (sin asignar): 9 días sin contestar`) => ({
+    recipient: { id: "manager", name: "Gerente", role: "gerente" as const, members: ["Luis"] },
+    alerts: Array.from({ length: n }, (_, i): Alert => ({
+      key: `lost:o${i}:x`,
+      kind: "suggestLost",
+      settingId: "suggestLost",
+      userId: "manager",
+      line: line(i),
+      opportunityId: `o${i}`,
+    })),
+    more: 0,
+  })
+  const base = { voice: null, test: false }
+  const offer = { replies: true, writes: false }
+
+  it("nombra tres, dice cuántos faltan y ofrece la lista", () => {
+    const text = composeMessage({ ...base, delivery: delivery(31), offer })
+    expect(text).toContain("*Propuestos para perdido* (31)")
+    expect(text).toContain("• y 28 más")
+    expect(text).toContain("Pídeme la lista completa")
+    expect(text).not.toContain("Lead 3 ")
+    expect(splitMessage(text)).toHaveLength(1)
+  })
+
+  it("con renglones largos nombra menos antes que partirse", () => {
+    const text = composeMessage({ ...base, delivery: delivery(9, () => "x".repeat(300)), offer })
+    expect(splitMessage(text)).toHaveLength(1)
+    expect(text).toContain("• y 8 más")
+  })
+
+  it("si nadie contestaría van todos: lo que no se dijera se perdería", () => {
+    const text = composeMessage({ ...base, delivery: delivery(31) })
+    expect(text).toContain("Lead 30 ")
+    expect(text).not.toContain("más")
+  })
+
+  it("junta lo de gerente y lo propio en un mensaje", () => {
+    const own = { ...delivery(1, () => "Alexa: 60 días sin contestar") }
+    own.recipient = { ...own.recipient, id: "luis", name: "Luis", role: "admin" as never }
+    const merged = mergeDeliveries([own, delivery(2)])
+    expect(merged.recipient.id).toBe("manager")
+    expect(merged.alerts).toHaveLength(3)
+    expect(composeMessage({ ...base, delivery: merged, offer })).toContain(
+      "Asigna los que no tienen asesor y escríbeles a los tuyos.",
+    )
   })
 })
 
@@ -529,8 +557,8 @@ describe("teamFollowUp", () => {
   it("le dice al gerente quién no da seguimiento y qué pedirle", () => {
     const result = run()!
     expect(result).toMatchObject({ key: "team:2026-09-23", userId: "manager" })
-    expect(result.line).toContain("Ana López: 3 leads sin seguimiento (ya le avisé y siguen igual)")
-    expect(result.line).toContain("Te recomiendo empezar por Ana: pídele")
+    expect(result.line).toContain("Ana (3 leads) sin dar seguimiento.\nYa le avisé a Ana.")
+    expect(result.line).toContain("Empieza por Ana: pídele")
   })
 
   it("le da un día al asesor antes de contarle al gerente", () => {
@@ -549,15 +577,15 @@ describe("teamFollowUp", () => {
   it("si tiene los avisos apagados lo dice, aunque nunca se le haya avisado", () => {
     const beto = [1, 2, 3, 4].map((n) => alert(n, "beto"))
     const line = run({ alerts: [...alerts, ...beto] })!.line
-    expect(line).toContain("Beto Ruiz: 4 leads sin seguimiento (tiene los avisos apagados")
-    expect(line).toContain("empezar por Beto")
+    expect(line).toContain("Beto (4 leads) y Ana (3) sin dar seguimiento.\nYa le avisé a Ana.\nCon los avisos apagados: Beto.")
+    expect(line).toContain("Empieza por Beto")
   })
 
   it("respeta la hora del resumen, el interruptor y el usted", () => {
     expect(run({ now: new Date("2026-09-23T13:00:00Z") })).toBeNull()
     expect(run({ account: account({ settings: { teamFollowUp: { enabled: false } } }) })).toBeNull()
     const voice = { agentName: "Vale", formality: "usted" as const }
-    expect(run({ account: account({ voice }) })!.line).toContain("Le recomiendo empezar por Ana: pídale")
+    expect(run({ account: account({ voice }) })!.line).toContain("Empiece por Ana: pídale")
   })
 })
 

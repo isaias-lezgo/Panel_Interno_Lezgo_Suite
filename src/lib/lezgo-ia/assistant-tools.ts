@@ -3,10 +3,11 @@ import "server-only"
 import { tool } from "ai"
 import { z } from "zod"
 
-import { and, desc, eq } from "drizzle-orm"
+import { and, desc, eq, gte, inArray } from "drizzle-orm"
 
 import { db, schema } from "@/db"
 import { GhlError, type GhlClient, type GhlOpportunity } from "@/lib/ghl/client"
+import { mapLimit } from "@/lib/map-limit"
 
 import {
   confirmable,
@@ -17,8 +18,9 @@ import {
   type ActionDetail,
   type AssistantAction,
 } from "./actions"
-import { cleanBody, matchAdvisor } from "./assistant"
-import { elapsed } from "./engine"
+import { leadThread, leadVisits, localStamp, matchAdvisor } from "./assistant"
+import { alertKindLabel, elapsed, type AlertKind } from "./engine"
+import { leadOfKey, OUTCOME_KINDS } from "./outcome"
 import { ghlDate, windowLabel, windowStart } from "./window"
 
 /**
@@ -54,6 +56,9 @@ export type AssistantWrites = {
   simulate: boolean
 }
 
+/** Leads que se releen en GHL para una lista completa: el tope de un aviso es de 50. */
+const MAX_LISTED = 50
+
 const actionInput = z.object({
   opportunityId: z.string().min(1).max(64),
   action: z.enum(["task", "lost"]),
@@ -69,12 +74,16 @@ export function assistantTools(input: {
   pipelineName: Map<string, string>
   advisorName: Map<string, string>
   now: Date
+  /** Zona de la subcuenta: las fechas se le dan al modelo ya en hora local. */
+  timezone: string
+  /** A nombre de quién le llegaron avisos: su id y, si es gerente, "manager". */
+  alertRecipients: string[]
   /** Días del periodo vigilado; `null` = todas. */
   watchDays: number | null
   /** `null` = solo lectura. */
   writes?: AssistantWrites | null
 }) {
-  const { client, locationId, assignedTo, now } = input
+  const { client, locationId, assignedTo, now, timezone } = input
   const writes = input.writes ?? null
 
   /** La oportunidad, comprobando que el id (viene del modelo) sea de esta subcuenta y de su alcance. */
@@ -111,7 +120,7 @@ export function assistantTools(input: {
       enSuEtapaDesde: Number.isNaN(since) ? null : elapsed(now.getTime() - since),
       asesor: o.assignedTo ? (input.advisorName.get(o.assignedTo) ?? "otro usuario") : "sin asignar",
       valor: o.monetaryValue ?? null,
-      creada: o.createdAt ?? null,
+      creada: localStamp(o.createdAt, timezone),
     }
   }
 
@@ -176,31 +185,84 @@ export function assistantTools(input: {
 
     getLead: tool({
       description:
-        "Detalle de una oportunidad por su id (de listLeads): etapa, asesor, valor y los últimos mensajes de la conversación con el lead, del más reciente al más viejo.",
+        "Detalle de una oportunidad por su id (de listLeads): etapa, asesor, valor, sus citas (pasadas y por venir), lo que ha dicho el lead y los últimos mensajes de la conversación, del más reciente al más viejo. Fechas en hora de la subcuenta.",
       inputSchema: z.object({ opportunityId: z.string().min(1).max(64) }),
       execute: ({ opportunityId }) =>
         attempt(async () => {
           const opportunity = await inScope(opportunityId)
           const contactId = opportunity.contactId ?? opportunity.contact?.id
-          let mensajes: { de: string; cuando: string; texto: string }[] = []
-          if (contactId) {
-            const { conversations } = await client.searchConversations({
-              locationId,
-              contactId,
-              limit: 1,
-            })
-            if (conversations[0]) {
-              const { messages } = await client.listMessages(conversations[0].id, 15)
-              mensajes = messages.messages
-                .filter((m) => !m.messageType?.startsWith("TYPE_ACTIVITY") && cleanBody(m.body))
-                .map((m) => ({
-                  de: m.direction === "inbound" ? "lead" : "equipo",
-                  cuando: m.dateAdded,
-                  texto: cleanBody(m.body).slice(0, 500),
-                }))
-            }
+          if (!contactId) return { ...row(opportunity), estado: opportunity.status, mensajes: [] }
+          const [thread, citas] = await Promise.all([
+            client.searchConversations({ locationId, contactId, limit: 1 }).then(async ({ conversations }) =>
+              leadThread(
+                conversations[0]
+                  ? (await client.listMessages(conversations[0].id, 40)).messages.messages
+                  : [],
+                timezone,
+              ),
+            ),
+            // Sin citas el lead se cuenta igual, pero diciendo que no se vieron.
+            client.listContactAppointments(contactId).then(
+              ({ events }) =>
+                leadVisits(events ?? [], { now, timezone, advisorName: input.advisorName }),
+              () => "No se pudieron leer: no digas si tiene o no.",
+            ),
+          ])
+          return { ...row(opportunity), estado: opportunity.status, citas, ...thread }
+        }),
+    }),
+
+    listSentAlerts: tool({
+      description:
+        "La lista completa de los leads de los que ya le avisaste a esta persona en los últimos días, con el motivo de cada aviso y cómo está hoy su oportunidad. Úsala cuando pida la lista completa, el resto o los que faltaron de un aviso.",
+      inputSchema: z.object({
+        dias: z.number().int().min(1).max(7).optional().describe("Días hacia atrás. Por defecto, 2."),
+      }),
+      execute: ({ dias }) =>
+        attempt(async () => {
+          const t = schema.lezgoIaNotifications
+          const sent = await db!
+            .select({ key: t.key, kind: t.kind, createdAt: t.createdAt })
+            .from(t)
+            .where(
+              and(
+                eq(t.ghlLocationId, locationId),
+                inArray(t.recipient, input.alertRecipients),
+                inArray(t.kind, OUTCOME_KINDS),
+                eq(t.status, "sent"),
+                gte(t.createdAt, new Date(now.getTime() - (dias ?? 2) * 86_400_000).toISOString()),
+              ),
+            )
+            .orderBy(desc(t.createdAt))
+          // Un lead pudo salir en varios avisos: cuenta el último.
+          const byLead = new Map<string, (typeof sent)[number]>()
+          for (const alert of sent) {
+            const id = leadOfKey(alert.key)
+            if (id && !byLead.has(id)) byLead.set(id, alert)
           }
-          return { ...row(opportunity), estado: opportunity.status, mensajes }
+          let sinLeer = 0
+          const found = await mapLimit([...byLead].slice(0, MAX_LISTED), 5, async ([id, alert]) => {
+            try {
+              const opportunity = await inScope(id)
+              const { lead, etapa, asesor } = row(opportunity)
+              // La llave de un silencio trae cuándo fue el último mensaje.
+              const last = /^(?:lost|abandoned|hot):[^:]+:(.+)$/.exec(alert.key)?.[1]
+              return {
+                id,
+                lead,
+                etapa,
+                asesor,
+                estado: opportunity.status,
+                motivo: alertKindLabel[alert.kind as AlertKind],
+                avisado: localStamp(alert.createdAt, timezone),
+                ultimoMensajeAlAvisar: localStamp(last, timezone),
+              }
+            } catch {
+              sinLeer++
+              return null
+            }
+          })
+          return { total: byLead.size, sinLeer, leads: found.filter((l) => l !== null) }
         }),
     }),
     ...(writes ? writeTools() : {}),

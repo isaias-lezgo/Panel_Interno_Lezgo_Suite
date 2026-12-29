@@ -616,6 +616,15 @@ export class GhlClient {
   }
 
   /**
+   * Todas las citas de un contacto, pasadas y por venir. Aquí las horas vienen
+   * en la zona de la subcuenta y **sin decirla** ("2026-12-17 15:30:00"), a
+   * diferencia de `/calendars/events`.
+   */
+  listContactAppointments(contactId: string) {
+    return this.request<{ events: GhlCalendarEvent[] }>(`/contacts/${contactId}/appointments`)
+  }
+
+  /**
    * Citas de un calendario entre dos instantes (epoch en milisegundos). GHL
    * exige `calendarId`, `userId` o `groupId`: no hay "todas las de la
    * subcuenta" en una sola llamada.

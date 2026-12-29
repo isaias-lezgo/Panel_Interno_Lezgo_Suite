@@ -44,6 +44,82 @@ export function parseInbound(body: string | undefined): { text: string; quoted: 
   return { text: match[2].trim(), quoted: match[1].trim() || null }
 }
 
+/* ------------------------------------------------------ el hilo de un lead */
+
+/** "sáb, 26 dic 2026, 17:19" en la zona de la subcuenta: en UTC una tarde ya es mañana. */
+export function localStamp(at: string | undefined, timezone: string) {
+  const ms = Date.parse(at ?? "")
+  if (Number.isNaN(ms)) return null
+  return new Date(ms).toLocaleString("es-MX", {
+    timeZone: timezone,
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  })
+}
+
+/** Quita lo que GoGHL le pega a un mensaje enviado desde el celular. */
+const withoutDeviceNote = (text: string) =>
+  text.replace(/\n*🔁 Sent from another device[^\n]*🔁\s*$/u, "").trim()
+
+/**
+ * La conversación con un lead, del mensaje más reciente al más viejo, y
+ * aparte lo que él escribió: entre tantos mensajes del equipo, un "estoy
+ * fuera de México" se perdía y el asistente repetía lo que el asesor suponía.
+ */
+export function leadThread(messages: ChatMessage[], timezone: string) {
+  const all = messages
+    .filter((m) => !m.messageType?.startsWith("TYPE_ACTIVITY"))
+    .map((m) => ({
+      de: m.direction === "inbound" ? ("lead" as const) : ("equipo" as const),
+      cuando: localStamp(m.dateAdded, timezone),
+      texto: withoutDeviceNote(parseInbound(m.body).text).slice(0, 500),
+    }))
+    .filter((m) => m.texto !== "")
+  return {
+    loQueDijoElLead: all.filter((m) => m.de === "lead").slice(0, 6).map(({ cuando, texto }) => ({ cuando, texto })),
+    mensajes: all.slice(0, 15),
+  }
+}
+
+const visitStatus: Record<string, string> = {
+  confirmed: "confirmada",
+  new: "sin confirmar",
+  showed: "sí asistió",
+  noshow: "no llegó",
+  cancelled: "cancelada",
+  invalid: "inválida",
+}
+
+/** Las citas de un lead, de la más nueva a la más vieja. Las horas ya vienen locales. */
+export function leadVisits(
+  events: {
+    title?: string
+    startTime: string
+    appointmentStatus?: string
+    assignedUserId?: string
+    deleted?: boolean
+  }[],
+  input: { now: Date; timezone: string; advisorName: Map<string, string> },
+) {
+  const now = input.now.toLocaleString("sv-SE", { timeZone: input.timezone })
+  return events
+    .filter((e) => !e.deleted)
+    .sort((a, b) => b.startTime.localeCompare(a.startTime))
+    .slice(0, 5)
+    .map((e) => ({
+      cuando: localStamp(`${e.startTime.slice(0, 19).replace(" ", "T")}Z`, "UTC"),
+      yaPaso: e.startTime.slice(0, 19).replace("T", " ") < now,
+      estado: visitStatus[e.appointmentStatus ?? ""] ?? e.appointmentStatus ?? null,
+      titulo: e.title?.trim() || null,
+      asesor: e.assignedUserId ? (input.advisorName.get(e.assignedUserId) ?? "otro usuario") : null,
+    }))
+}
+
 /** Cuánto de un mensaje citado se le pasa al modelo: basta para saber cuál era. */
 const MAX_QUOTED = 400
 
@@ -168,6 +244,9 @@ Vigilas el pipeline del equipo en su CRM y avisas por WhatsApp de lo que pide at
 ## Qué puedes consultar
 
 - \`listLeads\` y \`getLead\` leen el CRM en vivo. Úsalas antes de afirmar cualquier cosa de un lead: no contestes de memoria ni con lo que diga un aviso viejo.
+- Antes de decir qué le falta a un lead, ábrelo con \`getLead\` y lee \`loQueDijoElLead\` y \`citas\`. Lo que escribió el lead pesa más que lo que supuso el equipo, y lo más reciente más que lo anterior: si ya dijo que está fuera, no digas que está por irse. Si una cita ya pasó y dice "sí asistió", ya conoció el lugar.
+- No digas que a un lead nadie le ha dado seguimiento sin haber visto sus mensajes y sus citas. Las llamadas y notas no las ves: di "no veo mensajes desde…", no "nadie lo ha atendido".
+- Tus avisos nombran unos cuantos leads y dicen cuántos faltan. Si piden la lista completa o el resto, usa \`listSentAlerts\` y dala entera, un renglón corto por lead.
 - Alcance: ${input.ownOnly ? "solo los leads asignados a esta persona" : "todo el pipeline del equipo. Para ver los leads de un asesor, `listLeads` con `asesor`"}.
 ${
     input.watchDays == null
@@ -197,7 +276,7 @@ ${
 
 - En español, ${usted ? "de usted" : "de tú"}, directo y breve, como un colega por WhatsApp. Sin saludo largo ni despedida.
 - Formato de WhatsApp: *negritas* con un solo asterisco, listas con "•". Sin tablas, sin encabezados, sin enlaces.
-- Corto: lo que cabe en una pantalla, unos 900 caracteres. Si hay muchos leads, da los 3 más urgentes con su porqué, un solo mensaje para copiar, y ofrece el resto.
+- Corto: lo que cabe en una pantalla, unos 600 caracteres, salvo que pidan una lista completa. Si hay muchos leads, da los 3 más urgentes con su porqué, un solo mensaje para copiar, y ofrece el resto.
 - No inventes. Si las herramientas no lo traen o fallan, dilo tal cual.
 - Si no queda claro de qué lead hablan, pregunta.
 - La mayoría no domina el CRM: además del dato, di cuál es el siguiente paso y ofrécelo si lo puedes hacer tú.

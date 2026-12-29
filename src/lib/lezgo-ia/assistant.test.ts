@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest"
 
 import {
+  leadThread,
+  leadVisits,
   cleanBody,
   leadScope,
   matchAdvisor,
@@ -115,5 +117,43 @@ describe("matchAdvisor", () => {
     expect(matchAdvisor("ana", team).map((a) => a.id)).toEqual(["1", "2"])
     expect(matchAdvisor("Ana Lo", team).map((a) => a.id)).toEqual(["1"])
     expect(matchAdvisor("Pedro", team)).toEqual([])
+  })
+})
+
+describe("lo que el asistente ve de un lead", () => {
+  const timezone = "America/Mexico_City"
+
+  it("separa lo que dijo el lead, en hora local y sin el pie del celular", () => {
+    const thread = leadThread(
+      [
+        { id: "3", direction: "outbound", messageType: "TYPE_ACTIVITY_APPOINTMENT", body: "Cita", dateAdded: "2026-12-29T14:24:45Z" },
+        { id: "2", direction: "outbound", body: "¿Lo contacto a su regreso?\n\n🔁 Sent from another device (+521) 🔁", dateAdded: "2026-12-27T02:00:00Z" },
+        { id: "1", direction: "inbound", body: "estoy fuera de mexico\n\n📱 [Received on Begoña (+521)]", dateAdded: "2026-12-27T01:00:00Z" },
+      ],
+      timezone,
+    )
+    expect(thread.mensajes.map((m) => m.texto)).toEqual([
+      "¿Lo contacto a su regreso?",
+      "estoy fuera de mexico",
+    ])
+    expect(thread.loQueDijoElLead).toHaveLength(1)
+    // En UTC ya es domingo 27; para el equipo fue sábado 26.
+    expect(thread.loQueDijoElLead[0].cuando).toContain("26")
+  })
+
+  it("dice qué citas ya pasaron y en qué quedaron", () => {
+    const visits = leadVisits(
+      [
+        { startTime: "2026-12-17 15:30:00", appointmentStatus: "showed", assignedUserId: "b" },
+        { startTime: "2027-01-08 11:30:00", appointmentStatus: "confirmed" },
+        { startTime: "2027-01-09 11:30:00", deleted: true },
+      ],
+      { now: new Date("2026-12-29T18:00:00Z"), timezone, advisorName: new Map([["b", "Begoña"]]) },
+    )
+    expect(visits).toMatchObject([
+      { yaPaso: false, estado: "confirmada" },
+      { yaPaso: true, estado: "sí asistió", asesor: "Begoña" },
+    ])
+    expect(visits[1].cuando).toContain("15:30")
   })
 })

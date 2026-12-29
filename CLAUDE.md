@@ -720,9 +720,9 @@ a la prueba. Las dos tablas se crearon con SQL directo, idénticas al esquema.
 El envío por línea se prende con `LEZGO_IA_DELIVERY=lineas`: el motor le
 escribe a cada destinatario **real**, a cada gerente por su cuenta, aunque
 `LEZGO_IA_TEST_CONTACT_ID` siga puesta. Sin ella todo sigue saliendo de Lezgo
-Suite al contacto de pruebas. **Sin probar con un envío real**: falta confirmar
-que el proveedor de Message Hub sea el mismo ahí
-(`LEZGO_IA_WHATSAPP_PROVIDER_ID`).
+Suite al contacto de pruebas. El envío por la línea 1 se
+probó el 28 de diciembre de 2026 con el suplente: el proveedor de Message Hub es
+el mismo ahí (`LEZGO_IA_WHATSAPP_PROVIDER_ID`).
 
 **Suplentes** (`src/lib/lezgo-ia/stand-in.ts`). Para probar con los leads de un
 cliente sin escribirle a su gente: `LEZGO_IA_STAND_INS` dice, por subcuenta, de
@@ -758,12 +758,19 @@ avisado al asesor, o los de quien tiene los avisos apagados; con menos de 3 no
 dice nada. Cada mensaje trae el siguiente paso y qué se le puede pedir a la IA, y
 eso último solo si alguien contestaría (`offer`: por líneas todavía no).
 
+**Un aviso cabe en un WhatsApp** (`composeMessage`, 700 caracteres; Iván lo pidió
+el 29 de diciembre de 2026). Nombra hasta tres leads por bloque, dice cuántos
+faltan y el resto se pide: `listSentAlerts` del asistente lo saca de la bitácora.
+Si nadie contestaría (`offer.replies` apagado) van todos, porque un aviso que
+viaja queda como enviado. El resumen nombra lo urgente con su asesor. Por líneas,
+quien es gerente y también tiene leads recibe un solo mensaje (`mergeDeliveries`).
+
 Lo que el motor lee de cada ajuste (`src/lib/lezgo-ia/`):
 - **Antigüedad que vigila** (`watchWindow`, `window.ts`): solo las
   oportunidades creadas en ese periodo —30, 60, 90 (por defecto) o 180 días,
   o todas—, de la más nueva a la más vieja, con el `date` de GHL. Sigue el
   tope de 500 por corrida: Amir Cherit tiene 3,072 abiertas, 687 en 90 días y
-  381 en 60. El resumen dice cuántas hay en total y cuántas vigila. El
+  381 en 60. El
   asistente lista ese mismo periodo y dice cuántas quedaron fuera; las lee
   con `incluirAnteriores` solo si la persona lo pide. Buscar por nombre no
   tiene periodo.
@@ -817,7 +824,10 @@ elige. Quien ve todo puede pedir los leads de un asesor por su nombre (`asesor`
 en `listLeads`); con dos parecidos, pregunta. Respeta "Responder preguntas del asesor". Cada intercambio queda en
 `lezgo_ia_notifications` como dos renglones, `question` y `reply`; el de la
 pregunta usa el id del mensaje como llave primaria, así un webhook repetido
-no contesta dos veces. Con `?simular=1` la ruta devuelve la respuesta sin
+no contesta dos veces. `getLead` trae las citas del
+lead (`GET /contacts/:id/appointments`, con horas locales y sin zona) y aparte lo
+que él escribió, que pesa más que lo que supuso el equipo; las llamadas y notas no
+las ve. Con `?simular=1` la ruta devuelve la respuesta sin
 mandarla ni anotarla.
 
 **Acciones del asistente** (`src/lib/lezgo-ia/actions.ts`). Con

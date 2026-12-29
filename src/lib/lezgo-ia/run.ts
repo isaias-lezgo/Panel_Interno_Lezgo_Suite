@@ -29,6 +29,7 @@ import {
   detectAlerts,
   emailHtml,
   leadReply,
+  mergeDeliveries,
   MAX_READ,
   planDeliveries,
   splitMessage,
@@ -273,8 +274,6 @@ async function runOnce(locationId: string, options: RunOptions): Promise<RunResu
     pipelines: account.pipelines,
     advisors: account.advisors,
     opportunities,
-    totalOpen,
-    watchDays: days,
     appointments,
   })
   // La pasada rápida solo vio leads de un día: puede decir quién sigue sin
@@ -311,8 +310,9 @@ async function runOnce(locationId: string, options: RunOptions): Promise<RunResu
   const runId = `run_${crypto.randomUUID()}`
   // Un renglón por mensaje que sale. Por líneas, "Gerente" son varias personas,
   // cada una con la suya; en pruebas todo es un solo contacto.
+  // Una persona recibe un solo mensaje aunque le toque como gerente y como asesor.
   const outbox: {
-    delivery: Delivery
+    deliveries: Delivery[]
     name: string
     channel: ReturnType<typeof channelFor>
     contactId: string | null
@@ -336,7 +336,7 @@ async function runOnce(locationId: string, options: RunOptions): Promise<RunResu
     // como entregado, para no volver a anotarlo en cada corrida.
     const channel = channelFor(config, recipient.id)
     if (!lineup || channel === "log") {
-      outbox.push({ delivery, name: recipient.name, channel, contactId: testContactId, instance: null })
+      outbox.push({ deliveries: [delivery], name: recipient.name, channel, contactId: testContactId, instance: null })
       continue
     }
     const people = persona
@@ -350,8 +350,13 @@ async function runOnce(locationId: string, options: RunOptions): Promise<RunResu
         lineup.lines,
       )
       if (route.ok) {
+        const mine = outbox.find((m) => m.contactId === route.contactId && m.channel === channel)
+        if (mine) {
+          mine.deliveries.push(delivery)
+          continue
+        }
         outbox.push({
-          delivery,
+          deliveries: [delivery],
           name: person.name,
           channel,
           contactId: route.contactId,
@@ -375,10 +380,13 @@ async function runOnce(locationId: string, options: RunOptions): Promise<RunResu
   const settle = (delivery: Delivery, fate: AlertFate) => {
     if (fateOf.get(delivery) !== "enviado") fateOf.set(delivery, fate)
   }
-  for (const { delivery } of outbox.slice(MAX_MESSAGES)) settle(delivery, "tope")
+  for (const { deliveries } of outbox.slice(MAX_MESSAGES)) {
+    for (const delivery of deliveries) settle(delivery, "tope")
+  }
   summary.postponed = outbox.length - outgoing.length
 
-  for (const { delivery, name, channel, contactId, instance } of outgoing) {
+  for (const { deliveries, name, channel, contactId, instance } of outgoing) {
+    const delivery = mergeDeliveries(deliveries)
     const body = composeMessage({
       delivery,
       voice: config.voice,
@@ -423,7 +431,6 @@ async function runOnce(locationId: string, options: RunOptions): Promise<RunResu
       }
     }
 
-    const { recipient } = delivery
     summary.messages.push({
       recipient: name,
       alerts: delivery.alerts.length,
@@ -432,10 +439,10 @@ async function runOnce(locationId: string, options: RunOptions): Promise<RunResu
       ...(error ? { error } : {}),
       ...(rehearse ? { body } : {}),
     })
-    settle(delivery, fateOfStatus[status])
+    for (const d of deliveries) settle(d, fateOfStatus[status])
     if (rehearse) continue
     await db.insert(schema.lezgoIaNotifications).values(
-      delivery.alerts.map((alert) => ({
+      deliveries.flatMap(({ recipient, alerts }) => alerts.map((alert) => ({
         id: `ln_${crypto.randomUUID()}`,
         ghlLocationId: locationId,
         runId,
@@ -449,7 +456,7 @@ async function runOnce(locationId: string, options: RunOptions): Promise<RunResu
         testContactId: standIn ? contactId : testContactId,
         ghlMessageId,
         error,
-      })),
+      }))),
     )
   }
 

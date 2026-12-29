@@ -325,6 +325,9 @@ export async function answerInbound(
 
   const pendingProposals = writes === "confirm" ? await livingProposals(locationId, who.recipient, now) : []
 
+  const isManager =
+    who.recipient === "manager" || (persona ? iaRoleOf(persona) === "manager" : false)
+
   let answer: string
   try {
     const agent = new ToolLoopAgent({
@@ -334,7 +337,7 @@ export async function answerInbound(
         subaccount: account.name,
         otherSubaccounts: mine.filter((a) => a !== account).map((a) => a.name),
         name: who.recipientName,
-        isManager: who.recipient === "manager" || (persona ? iaRoleOf(persona) === "manager" : false),
+        isManager,
         ownOnly: scope.assignedTo !== null,
         writes,
         pendingProposals,
@@ -363,6 +366,8 @@ export async function answerInbound(
         pipelineName: new Map(account.pipelines.map((p) => [p.id, p.name])),
         advisorName: new Map(account.advisors.map((a) => [a.id, a.name])),
         now,
+        timezone: config.timezone,
+        alertRecipients: isManager ? [...new Set([who.recipient, "manager"])] : [who.recipient],
         watchDays: watchDays(config.settings),
         writes:
           writes === "off"

@@ -8,7 +8,6 @@ import {
   type AccountConfig,
   type NotifyDecision,
 } from "./config"
-import { windowLabel } from "./window"
 
 /**
  * El motor de Lezgo IA, en dos pasos sin red ni base de datos:
@@ -117,6 +116,28 @@ const MIN = 60_000
 const HOUR = 60 * MIN
 const DAY = 24 * HOUR
 
+/** Letras del nombre de un lead en un renglón: hay contactos que se llaman como un anuncio. */
+const MAX_NAME = 40
+
+const clip = (text: string, max: number) =>
+  text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`
+
+/** "BEGOÑA NIEMBRO" → "Begoña"; con dos del mismo nombre, también el apellido. */
+function shortNames(advisors: Advisor[]) {
+  const words = (name: string) =>
+    name
+      .trim()
+      .split(/\s+/)
+      .map((w) => (w === w.toUpperCase() ? w[0] + w.slice(1).toLowerCase() : w))
+  const firsts = advisors.map((a) => words(a.name)[0])
+  return new Map(
+    advisors.map((a, i) => {
+      const repeated = firsts.filter((f) => f === firsts[i]).length > 1
+      return [a.id, words(a.name).slice(0, repeated ? 2 : 1).join(" ")] as const
+    }),
+  )
+}
+
 /** 45 min, 3 h, 6 días. */
 export function elapsed(ms: number) {
   if (ms < HOUR) return `${Math.max(1, Math.floor(ms / MIN))} min`
@@ -210,10 +231,6 @@ export function detectAlerts(input: {
   pipelines: Pipeline[]
   advisors: Advisor[]
   opportunities: EngineOpportunity[]
-  /** Abiertas en GHL, si son más de las que se leyeron. */
-  totalOpen?: number
-  /** Días del periodo vigilado; `null` o nada = se leyó sin límite de edad. */
-  watchDays?: number | null
   /** Las citas por venir. Sin esto no hay recordatorios ni se cuentan en el resumen. */
   appointments?: EngineAppointment[]
 }): Alert[] {
@@ -230,7 +247,8 @@ export function detectAlerts(input: {
 
   for (const opp of opportunities) {
     const owner = opp.assignedTo ?? "manager"
-    const who = opp.assignedTo ? opp.contactName : `${opp.contactName} ${UNASSIGNED}`
+    const lead = clip(opp.contactName, MAX_NAME)
+    const who = opp.assignedTo ? lead : `${lead} ${UNASSIGNED}`
     const settings = resolveAdvisor(account, owner).settings
     const option = (id: string, fallback: number) =>
       Number(settings[id]?.option ?? fallback) || fallback
@@ -359,10 +377,9 @@ export function detectAlerts(input: {
   const summary = dailySummary({
     now,
     account,
+    advisors: input.advisors,
     opportunities,
     alerts,
-    totalOpen: input.totalOpen,
-    watchDays: input.watchDays,
     visitsToday: input.appointments?.filter(
       (v) => localTime(new Date(v.startTime), account.timezone).date === today,
     ).length,
@@ -389,13 +406,21 @@ function localTime(at: Date, timezone: string) {
   }
 }
 
+/** Leads que el resumen nombra; de los demás dice cuántos son. */
+const MAX_URGENT = 3
+
+/**
+ * El resumen del gerente, para leerse de un vistazo: cuántos entraron, los
+ * leads que no pueden esperar —calientes y nuevos sin contacto— con su
+ * asesor, y el resto en un renglón. Los que no tienen asesor no se nombran
+ * aquí: le llegan al gerente en su propio bloque.
+ */
 function dailySummary(input: {
   now: Date
   account: AccountConfig
+  advisors: Advisor[]
   opportunities: EngineOpportunity[]
   alerts: Alert[]
-  totalOpen?: number
-  watchDays?: number | null
   /** Citas que faltan hoy; `undefined` = no se leyó el calendario. */
   visitsToday?: number
 }): Alert | null {
@@ -404,47 +429,41 @@ function dailySummary(input: {
   const local = localTime(now, account.timezone)
   if (!setting?.enabled || local.time < (setting.option ?? "09:00")) return null
 
-  const at = now.getTime()
-  const fresh = opportunities.filter((o) => at - Date.parse(o.createdAt) < DAY).length
-  const count = (kind: AlertKind) => alerts.filter((a) => a.kind === kind).length
-  const read = opportunities.length
-  const total = Math.max(input.totalOpen ?? read, read)
-  // Si lo que quedó fuera es más viejo que el periodo vigilado, se dice así;
-  // si ni el periodo cupo en la corrida, "revisé" a secas.
-  const allOfWindow =
-    input.watchDays != null &&
-    opportunities.every((o) => at - Date.parse(o.createdAt) <= input.watchDays! * DAY) &&
-    read < MAX_READ
-  const open =
-    total > read
-      ? allOfWindow
-        ? `${total} oportunidades abiertas; vigilo ${read === 1 ? "la" : `las ${read}`} de ${windowLabel(input.watchDays!)}`
-        : `${total} oportunidades abiertas; revisé ${read}`
-      : plural(read, "oportunidad abierta", "oportunidades abiertas")
-  // Avisos que nadie recibe porque su asesor tiene los avisos apagados.
-  const muted = alerts.filter(
-    (a) => a.userId !== "manager" && !resolveAdvisor(account, a.userId).alerts,
-  ).length
-  const unanswered = count("abandonedLead") + count("suggestLost")
-  // Solo lo que hay: una lista de ceros es lo que enseña a no leer el resumen.
-  const pending = [
-    [count("hotLead"), "lead caliente", "leads calientes", "esperando respuesta"],
-    [count("newLeadUntouched"), "lead nuevo", "leads nuevos", "sin primer contacto"],
-    [unanswered, "lead", "leads", "sin contestar"],
-    [count("stageIdle"), "oportunidad", "oportunidades", "sin movimiento en su etapa"],
-  ] as const
+  const fresh = opportunities.filter((o) => now.getTime() - Date.parse(o.createdAt) < DAY).length
+  const nameOf = shortNames(input.advisors)
+  const urgent = (["hotLead", "newLeadUntouched"] as const)
+    .flatMap((kind) => alerts.filter((a) => a.kind === kind && a.userId !== "manager"))
+    .slice(0, MAX_URGENT)
+  const left = (...kinds: AlertKind[]) =>
+    alerts.filter((a) => kinds.includes(a.kind) && !urgent.includes(a)).length
+  // Los urgentes sin asesor ya van con nombre en su bloque.
+  const assigned = (kind: AlertKind) =>
+    left(kind) - alerts.filter((a) => a.kind === kind && a.userId === "manager").length
   const visits = input.visitsToday ?? 0
+  // Solo lo que hay: una lista de ceros es lo que enseña a no leer el resumen.
+  const rest = (
+    [
+      [assigned("hotLead"), "lead caliente esperando respuesta", "leads calientes esperando respuesta"],
+      [assigned("newLeadUntouched"), "lead nuevo sin primer contacto", "leads nuevos sin primer contacto"],
+      [left("abandonedLead", "suggestLost"), "lead sin contestar", "leads sin contestar"],
+      [left("stageIdle"), "oportunidad sin movimiento", "oportunidades sin movimiento"],
+      [visits, "visita hoy", "visitas hoy"],
+    ] as const
+  ).flatMap(([n, one, many]) => (n > 0 ? [plural(n, one, many)] : []))
+
   const lines = [
-    `${open}, ${plural(fresh, "nueva", "nuevas")} en las últimas 24 h`,
-    ...(pending.every(([n]) => n === 0) ? ["Ningún lead pide atención"] : []),
-    ...pending.flatMap(([n, one, many, what]) => (n > 0 ? [`${plural(n, one, many)} ${what}`] : [])),
-    ...(visits > 0 ? [plural(visits, "visita", "visitas") + " por venir hoy"] : []),
-    ...(muted > 0
-      ? [
-          plural(muted, "aviso no sale: es", "avisos no salen: son") +
-            " de asesores con los avisos apagados",
-        ]
-      : []),
+    ...(fresh > 0 ? [`${plural(fresh, "lead nuevo", "leads nuevos")} en las últimas 24 h`] : []),
+    ...urgent.map((a) => {
+      const what = a.kind === "newLeadUntouched" ? `${a.line}, nadie le ha escrito` : a.line
+      return `• ${what} (${nameOf.get(a.userId) ?? "otro usuario"})`
+    }),
+    ...(rest.length > 0
+      ? [`${urgent.length > 0 ? "Además" : "Hay"}: ${new Intl.ListFormat("es").format(rest)}`]
+      : urgent.length === 0
+        ? ["Ningún lead pide atención"]
+        : []),
+    // Si ni el periodo cupo en la corrida, los números son de una parte.
+    ...(opportunities.length >= MAX_READ ? [`Revisé las ${MAX_READ} oportunidades más nuevas`] : []),
   ]
   return {
     key: `summary:${local.date}`,
@@ -489,41 +508,46 @@ export function teamFollowUp(input: {
     return null
   }
 
+  const nameOf = shortNames(input.advisors)
   const team = input.advisors
     .filter((a) => iaRoleOf(a) === "advisor")
     .flatMap((advisor) => {
       const own = resolveAdvisor(account, advisor.id)
       const away = own.away && own.away.from <= local.date && local.date <= own.away.to
       if (away) return []
-      const leads = new Map<string, string>()
+      const leads = new Set<string>()
       for (const alert of input.alerts) {
         if (alert.userId !== advisor.id || !alert.opportunityId) continue
         if (!NEGLECT_KINDS.includes(alert.kind)) continue
         const sent = input.sentAt.get(alert.key)
         const ignored = sent !== undefined && now.getTime() - Date.parse(sent) >= GRACE_MS
-        if ((ignored || !own.alerts) && !leads.has(alert.opportunityId)) {
-          leads.set(alert.opportunityId, alert.line)
-        }
+        if (ignored || !own.alerts) leads.add(alert.opportunityId)
       }
       return leads.size < MIN_NEGLECTED
         ? []
-        : [{ name: advisor.name, told: own.alerts, leads: [...leads.values()] }]
+        : [{ name: nameOf.get(advisor.id)!, told: own.alerts, leads: leads.size }]
     })
-    .sort((a, b) => b.leads.length - a.leads.length)
+    .sort((a, b) => b.leads - a.leads)
   if (team.length === 0) return null
 
   const usted = account.voice?.formality === "usted"
-  const lines = team.slice(0, MAX_NAMED).map(({ name, told, leads }) => {
-    const why = told ? "ya le avisé y siguen igual" : "tiene los avisos apagados, no se lo he dicho"
-    return `• ${name}: ${leads.length} leads sin seguimiento (${why}). Por ejemplo, ${leads[0].replace(/\.$/, "")}.`
-  })
+  const named = team.slice(0, MAX_NAMED)
+  const list = new Intl.ListFormat("es")
+  const who = named.map(({ name, leads }, i) => `${name} (${i === 0 ? `${leads} leads` : leads})`)
   if (team.length > MAX_NAMED) {
-    lines.push(`Y ${plural(team.length - MAX_NAMED, "asesor más", "asesores más")} en la misma situación.`)
+    who.push(plural(team.length - MAX_NAMED, "asesor más", "asesores más"))
   }
-  const first = team[0].name.split(" ")[0]
-  lines.push(
-    `${usted ? "Le" : "Te"} recomiendo empezar por ${first}: ${usted ? "pídale" : "pídele"} que hoy les escriba o que marque como perdidos los que ya no van.`,
-  )
+  // Por qué siguen así: a unos ya se les dijo y a otros no se les puede decir.
+  const told = named.filter((a) => a.told).map((a) => a.name)
+  const muted = named.filter((a) => !a.told).map((a) => a.name)
+  const lines = [
+    `${list.format(who)} sin dar seguimiento.`,
+    ...(told.length > 0 ? [`Ya le avisé a ${list.format(told)}.`] : []),
+    ...(muted.length > 0
+      ? [`Con los avisos apagados: ${told.length === 0 && muted.length > 1 ? "todos" : list.format(muted)}.`]
+      : []),
+    `${usted ? "Empiece" : "Empieza"} por ${team[0].name}: ${usted ? "pídale" : "pídele"} que hoy les escriba o los marque como perdidos.`,
+  ]
   return {
     key: `team:${local.date}`,
     kind: "teamFollowUp",
@@ -703,8 +727,18 @@ const nextStep: Partial<Record<AlertKind, { tu: string; usted: string }>> = {
 }
 
 /** Lo que se le puede pedir a la IA después de este aviso; `null` si nadie contestaría. */
-function offerLine(delivery: Delivery, usted: boolean, offer: Offer): string | null {
+function offerLine(
+  delivery: Delivery,
+  usted: boolean,
+  offer: Offer,
+  hidden: boolean,
+): string | null {
   if (!offer.replies) return null
+  if (hidden) {
+    return usted
+      ? "Pídame la lista completa, o pregúnteme por un nombre."
+      : "Pídeme la lista completa, o pregúntame por un nombre."
+  }
   if (delivery.recipient.role === "gerente") {
     return usted
       ? "Pregúnteme por los leads de cualquier asesor y le paso la lista."
@@ -723,9 +757,12 @@ function offerLine(delivery: Delivery, usted: boolean, offer: Offer): string | n
 /**
  * El WhatsApp de un destinatario: un saludo y un bloque por tipo de aviso.
  * En modo prueba arranca con a quién iba de verdad, porque todos llegan al
- * mismo número. Lleva todos sus renglones —el tope de la corrida ya los
- * acota— porque cada aviso que viaja queda anotado como enviado. Si el tope
- * dejó oportunidades suyas fuera, lo dice al final.
+ * mismo número. Si el tope dejó oportunidades suyas fuera, lo dice al final.
+ *
+ * Si hay quien conteste (`offer.replies`), cabe en **un** WhatsApp: nombra
+ * unos cuantos leads por bloque, dice cuántos faltan y el resto se lo da el
+ * asistente (`listSentAlerts`). Sin nadie que conteste van todos: cada aviso
+ * que viaja queda anotado como enviado, y lo que no se dijera se perdería.
  */
 export function composeMessage(input: {
   delivery: Delivery
@@ -736,7 +773,21 @@ export function composeMessage(input: {
   /** Sin esto no se ofrece nada: prometer una respuesta que no llega es peor. */
   offer?: Offer
 }): string {
+  if (!input.offer?.replies) return compose(input, Infinity)
+  let text = ""
+  for (let names = MAX_NAMES; names >= 0; names--) {
+    text = compose(input, names)
+    if (text.length <= MAX_MESSAGE_CHARS) break
+  }
+  return text
+}
+
+/** Leads que se nombran por bloque cuando el resto se puede pedir. */
+const MAX_NAMES = 3
+
+function compose(input: Parameters<typeof composeMessage>[0], names: number): string {
   const { delivery, voice, test } = input
+  let hidden = false
   const usted = voice?.formality === "usted"
   const { recipient } = delivery
   const parts: string[] = []
@@ -753,22 +804,39 @@ export function composeMessage(input: {
 
   const first = recipient.role === "gerente" ? "" : ` ${recipient.name.split(" ")[0]}`
   const agent = voice?.agentName ? `, soy ${voice.agentName}` : ""
-  const lead = usted ? "Le dejo lo pendiente:" : "Te dejo lo pendiente:"
+  const lead = delivery.alerts.some((a) => a.kind === "dailySummary")
+    ? "Así va hoy:"
+    : usted
+      ? "Le dejo lo pendiente:"
+      : "Te dejo lo pendiente:"
   parts.push(`Hola${first}${agent}. ${lead}`)
 
   for (const kind of order) {
     const lines = delivery.alerts.filter((a) => a.kind === kind).map((a) => a.line)
     if (lines.length === 0) continue
     const whole = kind === "dailySummary" || kind === "teamFollowUp"
-    const shown = lines.map((l) => (whole ? l : `• ${l}`))
+    // Una visita no se resume: la hora es lo que importa.
+    // Con uno solo tampoco: nombrarlo ocupa lo mismo que decir que falta.
+    const fit = whole || kind === "visitReminder" || lines.length === 1 ? lines.length : names
+    const shown = lines.slice(0, fit).map((l) => (whole ? l : `• ${l}`))
+    if (lines.length > fit) {
+      hidden = true
+      if (fit > 0) shown.push(`• y ${lines.length - fit} más`)
+    }
     const count = whole ? "" : ` (${lines.length})`
     // Al gerente le llegan los que no tienen asesor: lo suyo es asignarlos.
-    const orphans = recipient.role === "gerente" && lines.every((l) => l.includes(UNASSIGNED))
-    const step = orphans
-      ? `${usted ? "Asígnelos" : "Asígnalos"} a un asesor para que hoy les escriba.`
-      : nextStep[kind]?.[usted ? "usted" : "tu"]
+    const orphans =
+      recipient.role === "gerente" ? lines.filter((l) => l.includes(UNASSIGNED)).length : 0
+    const step =
+      orphans > 0 && !whole && kind !== "visitReminder"
+        ? orphans === lines.length
+          ? `${usted ? "Asígnelos" : "Asígnalos"} hoy a un asesor.`
+          : `${usted ? "Asigne" : "Asigna"} los que no tienen asesor y ${usted ? "escríbales a los suyos" : "escríbeles a los tuyos"}.`
+        : nextStep[kind]?.[usted ? "usted" : "tu"]
     if (step) shown.push(step)
-    parts.push(`*${alertKindLabel[kind]}*${count}\n${shown.join("\n")}`)
+    // El resumen abre el mensaje: el saludo ya le hace de título.
+    const title = kind === "dailySummary" ? "" : `*${alertKindLabel[kind]}*${count}\n`
+    parts.push(`${title}${shown.join("\n")}`)
   }
 
   if (delivery.more > 0) {
@@ -785,10 +853,23 @@ export function composeMessage(input: {
     parts.push(`${rest} ${ask}`)
   }
 
-  const offer = input.offer && offerLine(delivery, usted, input.offer)
+  const offer = input.offer && offerLine(delivery, usted, input.offer, hidden)
   if (offer) parts.push(offer)
 
   return parts.join("\n\n")
+}
+
+/**
+ * Junta lo que le toca a una misma persona: un gerente con leads propios
+ * recibía dos mensajes seguidos. Manda el papel de gerente, que abarca los dos.
+ */
+export function mergeDeliveries(deliveries: Delivery[]): Delivery {
+  const main = deliveries.find((d) => d.recipient.role === "gerente") ?? deliveries[0]
+  return {
+    recipient: main.recipient,
+    alerts: deliveries.flatMap((d) => d.alerts),
+    more: deliveries.reduce((sum, d) => sum + d.more, 0),
+  }
 }
 
 /**
