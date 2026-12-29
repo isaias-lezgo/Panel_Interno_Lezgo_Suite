@@ -226,22 +226,39 @@ Las señales se dividen en dos:
 **Las 29 se revisan siempre.** Las 24 de reglas, cada madrugada; las 5 de
 conversación, en cada revisión de Claude. Lo que va de 3 en 3 es lo que se manda.
 
+**Ajuste del 29 de diciembre de 2026.** Manda sobre las tablas de arriba:
+
+| Señal | Antes | Ahora |
+|---|---|---|
+| T1 | 30 % sin asesor | 20 leads o más, y 10 % del embudo, con más de 14 días sin asesor, sin plática y abiertos; grave desde 100. "Uno solo tiene todo" pide además que la mitad no avance |
+| E1, E2, E5 | Sobre todos los abiertos | Solo sobre los que tienen asesor. E1 a los 7 días; E2 a los 30 y sin plática esta semana |
+| E3 | Cero cierres; nivel 1 | Cierres de 90 días por debajo del 3 % de los abiertos y 20 o más por decidir; nivel 2 |
+| E6 | Todas las perdidas | Solo las que perdió un asesor |
+| E7 | Etapas vacías o más de 16 | Solo más de 16 |
+| R1, R4 | Todos | Sin los que ya se dieron por perdidos |
+| R3 | 90 % automático | Además, 20 leads o más con asesor |
+| T2 | Todos los usuarios | Solo asesores, con 20 contactos nuevos o más |
+| C1 | Ninguna cita; nivel 2 | Con 20 contactos nuevos o más; nivel 1 |
+| B1 | 200; nivel 2 | 500; nivel 1 |
+
+De nivel 1 va máximo uno por mensaje.
+
 **Cómo se elige lo más importante.** Cada hallazgo suma los puntos de su nivel,
 más 1 si es grave:
 
 | Nivel | Puntos | Señales |
 |---|---|---|
 | Se pierden ventas hoy | 3 | X2, R1, S1, R4, R2, L2, T1 |
-| Se escapan o se atoran leads | 2 | E4, E1, X1, X5, E2, E5, T3, X3, C2, T2, C1, B1 |
-| Orden y datos | 1 | E3, E6, L1, C3, R3, B2, B3, E7 |
+| Se escapan o se atoran leads | 2 | E4, E1, X1, X5, E2, E5, T3, X3, C2, T2, E3 |
+| Orden y datos | 1 | B1, C1, E6, L1, C3, R3, B2, B3, E7 |
 
 En empate gana el nivel más alto y luego el orden de la tabla. Así, un lead
 caliente sin respuesta va siempre antes que un motivo de pérdida vacío.
 
 En la misma tanda, ni mientras uno espera resultado en esa subcuenta, no van dos hallazgos con la misma solución: R1 y R2 piden un
 bot, E1 y E2 piden mover el embudo; entra el de más puntos y el lugar libre es
-para el siguiente. Soluciones compartidas: bot (R1, R2, X3), embudo (E1, E2, E5,
-E7), seguimiento (R4, B1), datos de cierre (E3, E6), citas (C2, C3), equipo (T2,
+para el siguiente. Soluciones compartidas: bot (R1, R2, X3), embudo (E1, E2, E3,
+E5, E7), seguimiento (R4, B1), datos de cierre (E6), citas (C2, C3), equipo (T2,
 T3, X5). Las demás son propias.
 
 La pantalla lleva un renglón por cliente, con sus hallazgos juntos y su MRR una

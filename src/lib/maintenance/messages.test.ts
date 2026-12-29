@@ -147,6 +147,16 @@ describe("summarizeMessages", () => {
     expect(s.unroutedSocial).toBe(1)
   })
 
+  it("si lo dieron por perdido después de escribir, no quedó sin atender", () => {
+    const day = (n: number) => new Date(T0 + n * 86_400_000).toISOString()
+    const missed = (closedAt?: string) =>
+      summarizeMessages([msg("inbound", 0)], tz, now, undefined, new Map(closedAt ? [["k1", closedAt]] : [])).unanswered24h
+    expect(missed()).toBe(1)
+    expect(missed(day(1))).toBe(0)
+    // Volvió a escribir después de perderse: ese sí espera respuesta.
+    expect(missed(day(-1))).toBe(1)
+  })
+
   it("cuenta contactos, canales y a quien pide que no le escriban", () => {
     const s = stats([
       msg("inbound", 0, { body: "ya no me escriban" }),

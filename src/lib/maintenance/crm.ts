@@ -1,4 +1,5 @@
 import type { GhlCalendarEvent, GhlContact, GhlMessage, GhlOpportunity, GhlPipeline } from "@/lib/ghl/client"
+import { plain } from "@/lib/mcp/answer"
 import { mexicoDay } from "@/lib/time"
 
 import { noCollect, type Collect } from "./examples"
@@ -7,9 +8,14 @@ import { median } from "./messages"
 /** El CRM de una subcuenta en números: embudo, cierres, contactos y citas. */
 
 const DAY = 86_400_000
-/** Un lead recién llegado todavía no debería haberse movido. */
-const FRESH_DAYS = 3
-const STALE_DAYS = 21
+/** Lo que un asesor tiene para mover a un lead de la primera etapa. */
+const FRESH_DAYS = 7
+const STALE_DAYS = 30
+/** Sin asesor no es problema mientras el bot lo atiende; pasado esto, ya nadie lo ve. */
+const ABANDONED_DAYS = 14
+/** Etapas donde un lead se deja a propósito: ahí no está atorado. */
+const PARKED =
+  /descart|perdid|no interesad|no calific|no contest|nutricion|nurtur|reactivacion|largo plazo|futuro|en pausa|spam|basura/
 const CLOSED_DAYS = 90
 
 /** Lo que no dice de dónde vino: ausente, `Other` o capturado a mano. */
@@ -17,23 +23,28 @@ export const NO_SOURCE = "sin_origen"
 
 export type FunnelStats = {
   open: number
-  unassigned: number
-  stale21d: number
-  /** En la primera etapa de su embudo y con más de 3 días ahí. */
-  firstStageOld: number
+  /**
+   * Sin asesor, sin plática y con más de 14 días en su etapa: ni se atiende ni se
+   * da por perdido. Este y los tres de abajo faltan en las fotos anteriores al 30
+   * de diciembre de 2026.
+   */
+  abandoned?: number
+  /** Con asesor y fuera de una etapa de espera. Sobre estos se juzga al equipo. */
+  owned?: number
+  /** De esos, sin plática y con más de 30 días en su etapa. */
+  ownedStale?: number
+  /** De esos, con más de 7 días en la primera etapa de su embudo. */
+  ownedFirst?: number
   /** La primera etapa, si todos esos están en la misma. */
   firstStageName: string | null
   /** 0 a 1, entre las asignadas. */
   topOwnerShare: number | null
   ownerIds: string[]
-  /** La etapa intermedia con más leads. */
+  /** La etapa intermedia con más leads con asesor. */
   worstStage: { name: string; count: number; medianDays: number } | null
   /** Solo de embudos con oportunidades. */
   maxStages: number
-  usedStages: number
   totalStages: number
-  /** Las vacías, por nombre; falta en las primeras fotos. */
-  unusedStages?: string[]
 }
 
 const daysSince = (at: string | null | undefined, now: number) =>
@@ -50,6 +61,10 @@ export function summarizeFunnel(
   pipelines: GhlPipeline[],
   now: number,
   collect: Collect = noCollect,
+  /** Los más viejos, si `open` se cortó: solo cuentan para los abandonados. */
+  older: GhlOpportunity[] = [],
+  /** Contactos con plática esta semana. */
+  talking: ReadonlySet<string> = new Set(),
 ): FunnelStats {
   const used = new Set(open.map((o) => o.pipelineId))
   const live = pipelines
@@ -60,10 +75,15 @@ export function summarizeFunnel(
   const middle = new Set(live.flatMap((p) => p.stages.slice(1, -1).map((s) => s.id)))
   const inStage = (o: GhlOpportunity) => daysSince(o.lastStageChangeAt ?? o.createdAt, now)
 
-  const stuckFirst = open.filter((o) => first.has(o.pipelineStageId) && inStage(o) > FRESH_DAYS)
+  const active = (o: GhlOpportunity) => !PARKED.test(plain(names.get(o.pipelineStageId) ?? ""))
+  const quiet = (o: GhlOpportunity, days: number) =>
+    inStage(o) > days && !talking.has(o.contactId ?? "")
+
+  const owned = open.filter((o) => o.assignedTo && active(o))
+  const stuckFirst = owned.filter((o) => first.has(o.pipelineStageId) && inStage(o) > FRESH_DAYS)
   const [topFirst] = tally(stuckFirst, (o) => o.pipelineStageId)
   const [topMiddle] = tally(
-    open.filter((o) => middle.has(o.pipelineStageId)),
+    owned.filter((o) => middle.has(o.pipelineStageId)),
     (o) => o.pipelineStageId,
   )
   const assigned = open.filter((o) => o.assignedTo)
@@ -75,19 +95,22 @@ export function summarizeFunnel(
       collect(key, o.contactId, Date.parse(o.lastStageChangeAt ?? o.createdAt ?? "") || 0)
     }
   }
-  const stale = open.filter((o) => inStage(o) > STALE_DAYS)
-  const unassigned = open.filter((o) => !o.assignedTo)
-  const inUse = new Set(open.map((o) => o.pipelineStageId))
-  note("E1", stuckFirst)
-  note("E2", stale)
-  note("T1.sin_asesor", unassigned)
-  if (topMiddle) note("E5", open.filter((o) => o.pipelineStageId === topMiddle[0]))
+  const stale = owned.filter((o) => quiet(o, STALE_DAYS))
+  const abandoned = [...new Map([...open, ...older].map((o) => [o.id, o])).values()].filter(
+    (o) => !o.assignedTo && active(o) && quiet(o, ABANDONED_DAYS),
+  )
+  const worst = topMiddle ? owned.filter((o) => o.pipelineStageId === topMiddle[0]) : []
+  note("E1.con_asesor", stuckFirst)
+  note("E2.con_asesor", stale)
+  note("T1.abandonados", abandoned)
+  note("E5.con_asesor", worst)
 
   return {
     open: open.length,
-    unassigned: unassigned.length,
-    stale21d: stale.length,
-    firstStageOld: stuckFirst.length,
+    abandoned: abandoned.length,
+    owned: owned.length,
+    ownedStale: stale.length,
+    ownedFirst: stuckFirst.length,
     firstStageName:
       topFirst?.[1] === stuckFirst.length ? (names.get(topFirst[0]) ?? null) : null,
     topOwnerShare: owners[0] ? owners[0][1] / assigned.length : null,
@@ -96,15 +119,11 @@ export function summarizeFunnel(
       ? {
           name: names.get(topMiddle[0]) ?? "",
           count: topMiddle[1],
-          medianDays: Math.round(
-            median(open.filter((o) => o.pipelineStageId === topMiddle[0]).map(inStage)) ?? 0,
-          ),
+          medianDays: Math.round(median(worst.map(inStage)) ?? 0),
         }
       : null,
     maxStages: Math.max(0, ...live.map((p) => p.stages.length)),
-    usedStages: [...inUse].filter((id) => names.has(id)).length,
     totalStages: names.size,
-    unusedStages: [...names].flatMap(([id, name]) => (inUse.has(id) ? [] : [name])).slice(0, 3),
   }
 }
 
@@ -112,7 +131,9 @@ export type ClosedStats = {
   won: number
   lost: number
   wonNoValue: number
-  lostNoReason: number
+  /** Las que un asesor dio por perdidas: a las que descartó el bot no les falta nada. */
+  lostOwned?: number
+  lostOwnedNoReason?: number
   /** La lectura se cortó: que no haya cierres no prueba nada. */
   truncated: boolean
 }
@@ -130,14 +151,16 @@ export function summarizeClosed(
   const recentWon = won.filter((o) => closedWithin(o, CLOSED_DAYS, now))
   const recentLost = lost.filter((o) => closedWithin(o, CLOSED_DAYS, now))
   const noValue = recentWon.filter((o) => !o.monetaryValue)
-  const noReason = recentLost.filter((o) => !o.lostReasonId)
+  const lostOwned = recentLost.filter((o) => o.assignedTo)
+  const noReason = lostOwned.filter((o) => !o.lostReasonId)
   for (const o of noValue) collect("E3.sin_monto", o.contactId, Date.parse(o.lastStatusChangeAt!))
-  for (const o of noReason) collect("E6", o.contactId, Date.parse(o.lastStatusChangeAt!))
+  for (const o of noReason) collect("E6.con_asesor", o.contactId, Date.parse(o.lastStatusChangeAt!))
   return {
     won: recentWon.length,
     lost: recentLost.length,
     wonNoValue: noValue.length,
-    lostNoReason: noReason.length,
+    lostOwned: lostOwned.length,
+    lostOwnedNoReason: noReason.length,
     truncated,
   }
 }
@@ -219,6 +242,19 @@ export function summarizeAppointments(
     upcoming: live.length - past.length,
     cancelled: kept.length - live.length,
   }
+}
+
+/**
+ * Contactos que ya se dieron por perdidos, con la fecha, y sin otra oportunidad
+ * abierta: el bot o el equipo ya decidieron, no están desatendidos.
+ */
+export function discardedContacts(lost: GhlOpportunity[], open: GhlOpportunity[]) {
+  const live = new Set(open.map((o) => o.contactId))
+  const out = new Map<string, string>()
+  for (const { contactId: id, lastStatusChangeAt: at } of lost) {
+    if (id && at && !live.has(id) && at > (out.get(id) ?? "")) out.set(id, at)
+  }
+  return out
 }
 
 /** R4. `null` si el lead contestó: ahí no hay intento que juzgar. */

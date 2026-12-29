@@ -49,11 +49,10 @@ describe("quién sale de ejemplo es a quien contó la regla", () => {
       id: contactId, name: "x", pipelineId: "p", pipelineStageId: "1", status: "open",
       contactId, assignedTo, lastStageChangeAt: ago(days * 24),
     })
-    const funnel = summarizeFunnel([opp("a", 1), opp("b", 10, "u"), opp("d", 30, "u")], [pipeline], now, c.collect)
-    expect(ids(c, "E1")).toEqual(["b", "d"])
-    expect(ids(c, "E2")).toEqual(["d"])
-    expect(ids(c, "T1.sin_asesor")).toEqual(["a"])
-    expect(funnel.unusedStages).toEqual(["Cita"])
+    summarizeFunnel([opp("a", 1), opp("b", 10, "u"), opp("d", 31, "u"), opp("e", 15)], [pipeline], now, c.collect)
+    expect(ids(c, "E1.con_asesor")).toEqual(["b", "d"])
+    expect(ids(c, "E2.con_asesor")).toEqual(["d"])
+    expect(ids(c, "T1.abandonados")).toEqual(["e"])
 
     const contact = (id: string, day: string, opportunities: { id: string }[] = []) => ({
       id, dateAdded: `${day}T18:00:00Z`, opportunities, attributionSource: { sessionSource: "Paid Social" },
@@ -104,8 +103,9 @@ it("un enlace o un teléfono en el nombre no sale en un mensaje", () => {
 it("asesores, etapas y motivo principal salen de la lectura", () => {
   const user = (medianMin: number, replies = 20) => ({ sent: replies, replies, medianMin })
   const r = {
-    userIds: ["u1", "u2", "u3"], userNames: { u1: "Ana", u2: "Beto", u3: "Caro" },
-    funnel: { ownerIds: ["u2"], unusedStages: ["Visita"] },
+    userIds: ["u1", "u2", "u3", "jefe"], advisorIds: ["u1", "u2", "u3"],
+    userNames: { u1: "Ana", u2: "Beto", u3: "Caro", jefe: "Dueño" },
+    funnel: { ownerIds: ["u2"] },
     messages: {
       byUser: { u1: user(300), u2: user(10), u9: user(900, 2) },
       failed: { meta: 1, invalid: 5, disconnected: 0, recovered: 0, unrouted: 0, funds: 0, setup: 0, other: 0 },
@@ -116,7 +116,6 @@ it("asesores, etapas y motivo principal salen de la lectura", () => {
   expect(names("T1.concentrado")).toEqual(["Beto"])
   expect(names("T2")).toEqual(["Caro"])
   expect(names("T3")).toEqual(["Ana"])
-  expect(names("E7.sin_uso")).toEqual(['"Visita"'])
   expect(names("S1.sin_entregar")).toEqual(["Eva"])
   expect(names("C1.citas")).toEqual([])
   expect(examplesOf("E1", { ...r, examples: undefined }, 10)).toEqual([])

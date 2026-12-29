@@ -52,6 +52,8 @@ más claras. En `summary` no menciones un caso concreto: va en `observations`.
 - Los leads abiertos que ves son los creados en los últimos 90 días: di "recientes".
 - Si ya hay una implementación que lo resuelve (`implementations`), dilo así. No
   ofrezcas un asistente con IA a quien ya tiene uno: propón ajustarlo.
+- Un lead sin asesor no es un problema mientras el bot lo atiende o ya se dio por
+  perdido. Lo malo es que siga abierto semanas sin asesor y sin que nadie decida.
 - La primera frase dice qué pasa. El panel pone ahí mismo a quién le pasó: no
   escribas ejemplos.
 

@@ -130,11 +130,21 @@ export function mainFailure(failed: MessageStats["failed"]): FailureKind {
   return kinds.reduce((a, b) => (failed[b] > failed[a] ? b : a))
 }
 
+/** Con quién hubo plática: el lead escribió, o le escribió una persona. */
+export const talkingContacts = (messages: GhlMessage[]) =>
+  new Set(
+    messages.flatMap((m) =>
+      m.contactId && (m.direction === "inbound" || senderOf(m) === "person") ? m.contactId : [],
+    ),
+  )
+
 export function summarizeMessages(
   messages: GhlMessage[],
   timezone: string,
   now: number,
   collect: Collect = noCollect,
+  /** Cuándo se dio por perdido a cada contacto. */
+  discarded: ReadonlyMap<string, string> = new Map(),
 ): MessageStats {
   const stats: MessageStats = {
     outbound: { person: 0, automatic: 0, unknown: 0 },
@@ -250,6 +260,9 @@ export function summarizeMessages(
       missed = anyone
     }
     if (decided) stats.waiting++
+    // Lo descartaron después de que escribió: no se quedó sin atender.
+    const closedAt = discarded.get(contactId ?? "")
+    if (missed && closedAt && Date.parse(closedAt) >= Date.parse(missed)) missed = null
     if (missed) {
       stats.unanswered24h++
       collect("R1.sin_respuesta", contactId, Date.parse(missed), missed)

@@ -15,18 +15,20 @@ import type { MaintenanceStats } from "./reading"
 export const LIMITS = {
   E1: { base: 20, warn: 0.6, critical: 0.8 },
   E2: { base: 20, warn: 0.5 },
+  /** Contactos nuevos en 30 días para hablar de citas o de asesores sin leads. */
+  leads: 20,
   /** Con menos respuestas la mediana es la anécdota de una persona. */
   replies: 10,
-  E3: { base: 20, wonBase: 5, noValue: 0.8 },
+  E3: { base: 50, pending: 20, closings: 0.03, wonBase: 5, noValue: 0.8 },
   E4: { base: 20, warn: 0.4, critical: 0.8 },
   E5: { base: 20, warn: 0.4, days: 14 },
   E6: { base: 10, warn: 0.4 },
-  E7: { base: 20, stages: 16, unused: 0.6 },
+  E7: { base: 20, stages: 16 },
   R1: { base: 15, warnMin: 60, criticalMin: 240, warn: 0.25, critical: 0.4 },
   R2: { base: 30, share: 0.3, minutes: 180 },
-  R3: { base: 50, warn: 0.9, unknown: 0.3 },
+  R3: { base: 50, owned: 20, warn: 0.9, unknown: 0.3 },
   R4: { base: 5, warn: 0.6 },
-  T1: { base: 20, unassigned: 0.3, top: 0.8, users: 3 },
+  T1: { base: 20, abandoned: 20, share: 0.1, critical: 100, top: 0.8, users: 3 },
   T2: { users: 3, warn: 0.5 },
   T3: { replies: 10, times: 3, minutes: 60 },
   C1: { outbound: 30 },
@@ -34,7 +36,7 @@ export const LIMITS = {
   C3: { base: 5, warn: 0.5 },
   L1: { base: 20, warn: 0.4 },
   L2: { before: 20, rest: 0.7 },
-  B1: { warn: 200 },
+  B1: { warn: 500 },
   B2: { dnd: 10, base: 30, share: 0.03 },
   B3: { base: 5, warn: 0.6 },
   S1: { ours: 3, count: 5, many: 50, warn: 0.05, critical: 0.2 },
@@ -63,34 +65,34 @@ export type SignalInfo = {
 /** En orden de importancia: así se desempata dentro de un nivel. */
 export const SIGNALS: Record<SignalId, SignalInfo> = {
   X2: { title: "Leads calientes ignorados", tier: 3, solution: "X2", rule: "Claude encontró al menos 2 conversaciones con precio, crédito o visita sin respuesta" },
-  R1: { title: "Tardan o no responden", tier: 3, solution: "bot", rule: "En 7 días: mediana de respuesta de más de 1 h en horario hábil, o 25% de las conversaciones sin respuesta en 24 h" },
+  R1: { title: "Tardan o no responden", tier: 3, solution: "bot", rule: "En 7 días: mediana de respuesta de más de 1 h en horario hábil, o 25% de las conversaciones sin respuesta en 24 h ni darse por perdidas" },
   S1: { title: "Mensajes fallidos", tier: 3, solution: "S1", rule: "En 7 días: 3 fallos porque el WhatsApp se cayó, no supo de qué número salir o no había saldo; 5 por una automatización mal armada; o 5% o más de lo enviado sin entregar" },
-  R4: { title: "Un solo intento de contacto", tier: 3, solution: "seguimiento", rule: "De los leads de hace 8 a 21 días que no contestaron, a 60% o más se les escribió un solo día" },
+  R4: { title: "Un solo intento de contacto", tier: 3, solution: "seguimiento", rule: "De los leads de hace 8 a 21 días que no contestaron ni se dieron por perdidos, a 60% o más se les escribió un solo día" },
   R2: { title: "Sin respuesta fuera de horario", tier: 3, solution: "bot", rule: "30% o más de los mensajes llega fuera de horario y espera más de 3 h" },
   L2: { title: "Un origen se apagó", tier: 3, solution: "L2", rule: "Un origen que traía 20 leads o más lleva 7 días en cero y los demás siguen igual" },
-  T1: { title: "Leads sin asesor o en uno solo", tier: 3, solution: "T1", rule: "30% o más sin asesor, o 80% o más en una sola persona" },
+  T1: { title: "Leads sin asesor y sin descartar", tier: 3, solution: "T1", rule: "20 leads abiertos o más, y 10% del embudo, con más de 2 semanas sin asesor, sin plática y sin darse por perdidos; o una sola persona con 80% y la mitad sin avanzar" },
   E4: { title: "Contactos sin oportunidad", tier: 2, solution: "E4", rule: "40% o más de los contactos de 30 días no tiene oportunidad" },
-  E1: { title: "Leads amontonados en la primera etapa", tier: 2, solution: "embudo", rule: "60% o más de los leads abiertos lleva más de 3 días en la primera etapa" },
+  E1: { title: "Leads amontonados en la primera etapa", tier: 2, solution: "embudo", rule: "60% o más de los leads con asesor lleva más de 7 días en la primera etapa" },
   X1: { title: "Se llevan al lead a su celular", tier: 2, solution: "X1", rule: "Claude encontró al menos 3 conversaciones que siguieron por fuera" },
   X5: { title: "Respuestas que cierran la plática", tier: 2, solution: "equipo", rule: "Claude encontró al menos 3 respuestas sin siguiente paso" },
-  E2: { title: "Leads estancados", tier: 2, solution: "embudo", rule: "50% o más de los leads abiertos lleva más de 21 días en la misma etapa" },
-  E5: { title: "Una etapa atora el embudo", tier: 2, solution: "embudo", rule: "Una etapa intermedia junta 40% o más de los leads, con más de 14 días ahí" },
+  E2: { title: "Leads estancados", tier: 2, solution: "embudo", rule: "50% o más de los leads con asesor lleva más de 30 días en la misma etapa y sin plática esta semana" },
+  E5: { title: "Una etapa atora el embudo", tier: 2, solution: "embudo", rule: "Una etapa intermedia junta 40% o más de los leads con asesor, con más de 14 días ahí" },
   T3: { title: "Un asesor rezagado", tier: 2, solution: "equipo", rule: "Un asesor tarda el triple que los demás y más de 1 h" },
   X3: { title: "Las mismas preguntas a mano", tier: 2, solution: "bot", rule: "Claude encontró la misma pregunta en al menos 4 conversaciones" },
   X4: { title: "El bot no suelta", tier: 2, solution: "X4", rule: "Claude encontró al menos 2 leads que pidieron una persona y siguió el bot" },
   C2: { title: "Muchas inasistencias", tier: 2, solution: "citas", rule: "30% o más de las citas marcadas no llegó" },
-  T2: { title: "Usuarios sin actividad", tier: 2, solution: "equipo", rule: "La mitad o más de los usuarios no tiene leads recientes ni mensajes en 7 días" },
-  C1: { title: "No usan calendarios o automatizaciones", tier: 2, solution: "C1", rule: "Ninguna cita en 30 días, o ningún mensaje automático en 7" },
-  B1: { title: "Base dormida", tier: 2, solution: "seguimiento", rule: "200 contactos o más sin actividad en 90 días" },
+  T2: { title: "Asesores sin actividad", tier: 2, solution: "equipo", rule: "La mitad o más de los asesores, sin contar administradores, no tiene leads recientes ni mensajes en 7 días" },
   S2: { title: "Pagaron algo que no usan", tier: 2, solution: "S2", rule: "Algo entregado hace más de 30 días sin rastro en los últimos 7" },
-  E3: { title: "No cierran oportunidades", tier: 1, solution: "cierre", rule: "Ninguna ganada ni perdida en 90 días, o 80% o más de las ganadas sin monto" },
-  E6: { title: "Perdidos sin motivo", tier: 1, solution: "cierre", rule: "40% o más de las perdidas en 90 días no tiene motivo" },
+  E3: { title: "Casi nada se gana ni se pierde", tier: 2, solution: "embudo", rule: "Las ganadas y perdidas de 90 días no llegan al 3% de las abiertas y hay 20 o más por decidir; o 80% o más de las ganadas sin monto" },
+  B1: { title: "Base dormida", tier: 1, solution: "seguimiento", rule: "500 contactos o más sin actividad en 90 días" },
+  C1: { title: "No usan calendarios o automatizaciones", tier: 1, solution: "C1", rule: "Con 20 contactos nuevos o más, ninguna cita en 30 días; o ningún mensaje automático en 7" },
+  E6: { title: "Perdidos sin motivo", tier: 1, solution: "cierre", rule: "40% o más de lo que un asesor dio por perdido en 90 días no tiene motivo; lo que descartó el bot no cuenta" },
   L1: { title: "Leads sin origen", tier: 1, solution: "L1", rule: "40% o más de los contactos de 30 días no dice de dónde vino" },
   C3: { title: "Citas sin resultado", tier: 1, solution: "citas", rule: "En la mitad o más de las citas pasadas nadie marcó si llegó" },
-  R3: { title: "Casi todo es automático", tier: 1, solution: "R3", rule: "90% o más de lo que envían es automático" },
+  R3: { title: "Ya tienen asesor y solo les escribe el bot", tier: 1, solution: "R3", rule: "Con 20 leads asignados o más, 90% o más de lo que envían es automático" },
   B2: { title: "Piden no ser contactados", tier: 1, solution: "B2", rule: "10 bajas más en 30 días, o 3% o más de quienes escribieron lo pide" },
   B3: { title: "Ganados sin postventa", tier: 1, solution: "B3", rule: "A 60% o más de los ganados nadie les volvió a escribir" },
-  E7: { title: "Embudo mal armado", tier: 1, solution: "embudo", rule: "Más de 16 etapas, o 60% o más vacías" },
+  E7: { title: "Embudo con demasiadas etapas", tier: 1, solution: "embudo", rule: "Más de 16 etapas" },
 }
 
 export type Finding = {
@@ -180,12 +182,23 @@ export function canJudge(condition: string, r: MaintenanceStats, ctx: SignalCont
   const { messages: m, closed } = r
   const enough = (n: number | undefined) => (n ?? LIMITS.replies) >= LIMITS.replies
   switch (condition) {
+    // Reglas retiradas el 30 de diciembre de 2026: que no salgan no es haberlas resuelto.
+    case "E1":
+    case "E2":
+    case "E5":
+    case "E6":
+    case "E3.sin_cierres":
+    case "E7.sin_uso":
+    case "T1.sin_asesor":
+      return false
+    case "C1.citas":
+      return r.contacts.recent >= LIMITS.leads
     case "E3.sin_monto":
       return closed.won >= LIMITS.E3.wonBase
     case "R1.mediana":
       return enough(m.repliesInHours)
     case "T1.concentrado":
-      return r.userIds.length >= LIMITS.T1.users
+      return (r.advisorIds?.length ?? 0) >= LIMITS.T1.users
     case "B2.piden":
       return m.writers >= LIMITS.B2.base
     case "B2.bajas":
@@ -229,58 +242,72 @@ export function evaluate(r: MaintenanceStats, ctx: SignalContext): Evaluation {
   const blindFunnel = contacts >= L.E4.base && e4 >= L.E4.critical * 100
   const funnelBase = (base: number) => !blindFunnel && funnel.open >= base
   const noClosings = closed.won + closed.lost === 0
+  /** Al equipo se le juzga por lo que tiene asignado; lo demás es del bot o de nadie. */
+  const owned = funnel.owned ?? 0
+  const teamBase = (base: number) => !blindFunnel && owned >= base
 
   const rules: Partial<Record<SignalId, () => Verdict>> = {
     E1: () => {
-      if (!funnelBase(L.E1.base)) return "insufficient"
-      const share = pct(funnel.firstStageOld, funnel.open)
+      if (!teamBase(L.E1.base)) return "insufficient"
+      const share = pct(funnel.ownedFirst ?? 0, owned)
       const stage = funnel.firstStageName ? `"${funnel.firstStageName}"` : "la primera etapa"
       return [
         share >= L.E1.warn * 100 &&
           make({
-            condition: "E1",
+            condition: "E1.con_asesor",
             severity: level(share, L.E1.critical * 100),
             value: share,
             format: "percent",
-            base: funnel.open,
-            text: `{cifra} de sus leads abiertos recientes siguen en ${stage}`,
-            paragraph: `El {cifra} de tus leads abiertos recientes sigue en ${stage}. Si tus asesores los mueven de etapa, vas a ver dónde se te caen las ventas.`,
-            whole: `Todos tus leads abiertos recientes siguen en ${stage}. Si tus asesores los mueven de etapa, vas a ver dónde se te caen las ventas.`,
+            base: owned,
+            text: `{cifra} de sus leads con asesor llevan más de una semana en ${stage}`,
+            paragraph: `El {cifra} de tus leads recientes con asesor lleva más de una semana en ${stage}. Si tus asesores los mueven de etapa, vas a ver dónde se te caen las ventas.`,
+            whole: `Todos tus leads recientes con asesor llevan más de una semana en ${stage}. Si tus asesores los mueven de etapa, vas a ver dónde se te caen las ventas.`,
           }),
       ]
     },
     E2: () => {
-      if (!funnelBase(L.E2.base)) return "insufficient"
-      const share = pct(funnel.stale21d, funnel.open)
+      if (!teamBase(L.E2.base)) return "insufficient"
+      const share = pct(funnel.ownedStale ?? 0, owned)
       return [
         share >= L.E2.warn * 100 &&
           make({
-            condition: "E2",
+            condition: "E2.con_asesor",
             value: share,
             format: "percent",
-            base: funnel.open,
-            text: "{cifra} de sus leads abiertos recientes llevan más de 21 días en la misma etapa",
+            base: owned,
+            text: "{cifra} de sus leads con asesor llevan más de un mes en la misma etapa y sin plática esta semana",
             paragraph:
-              "El {cifra} de tus leads abiertos recientes lleva más de 3 semanas sin moverse. Conviene depurarlos o darles un seguimiento automático.",
+              "El {cifra} de tus leads recientes con asesor lleva más de un mes sin avanzar. Conviene retomarlos o darlos por perdidos.",
             whole:
-              "Todos tus leads abiertos recientes llevan más de 3 semanas sin moverse. Conviene depurarlos o darles un seguimiento automático.",
+              "Todos tus leads recientes con asesor llevan más de un mes sin avanzar. Conviene retomarlos o darlos por perdidos.",
           }),
       ]
     },
     E3: () => {
-      if (funnel.open < L.E3.base && noClosings) return "insufficient"
-      if (noClosings) {
-        if (closed.truncated) return "insufficient"
+      const closings = closed.won + closed.lost
+      // Que no cierren solo es un problema si ya hay leads viejos que decidir.
+      const pending = (funnel.abandoned ?? 0) + (funnel.ownedStale ?? 0)
+      if (closings === 0 && (closed.truncated || !funnelBase(L.E3.base))) return "insufficient"
+      if (funnel.owned === undefined && closed.won < L.E3.wonBase) return "insufficient"
+      if (
+        funnelBase(L.E3.base) &&
+        !closed.truncated &&
+        pending >= L.E3.pending &&
+        closings <= funnel.open * L.E3.closings
+      ) {
         return [
           make({
-            condition: "E3.sin_cierres",
-            value: 0,
+            condition: "E3.sin_decidir",
+            value: closings,
             format: "count",
             better: "zero",
             base: funnel.open,
-            text: "Ninguna oportunidad ganada ni perdida en 90 días",
+            text:
+              closings === 0
+                ? "Ninguna oportunidad ganada ni perdida en 90 días"
+                : `Casi no cierran: {cifra} ${closings === 1 ? "ganada o perdida" : "ganadas o perdidas"} en 90 días`,
             paragraph:
-              "En los últimos 3 meses no se marcó ninguna venta ganada ni perdida. Si las marcan, vas a saber cuánto vendes y qué te funciona.",
+              "En los últimos 3 meses casi ningún lead se marcó como ganado o perdido. Si los que ya no interesan pasan a perdidos, tu equipo ve de un vistazo a quién atender.",
           }),
         ]
       }
@@ -320,55 +347,45 @@ export function evaluate(r: MaintenanceStats, ctx: SignalContext): Evaluation {
               }),
           ],
     E5: () => {
-      if (!funnelBase(L.E5.base)) return "insufficient"
+      if (!teamBase(L.E5.base)) return "insufficient"
       const stage = funnel.worstStage
-      const share = stage ? pct(stage.count, funnel.open) : 0
+      const share = stage ? pct(stage.count, owned) : 0
       return [
         stage !== null &&
           share >= L.E5.warn * 100 &&
           stage.medianDays > L.E5.days &&
           make({
-            condition: "E5",
+            condition: "E5.con_asesor",
             value: share,
             format: "percent",
-            base: funnel.open,
-            text: `{cifra} de sus leads abiertos recientes se atoran en "${stage.name}", con ${stage.medianDays} días ahí`,
-            paragraph: `El {cifra} de tus leads abiertos recientes está detenido en "${stage.name}". Vale la pena revisar qué les falta para pasar al siguiente paso.`,
+            base: owned,
+            text: `{cifra} de sus leads con asesor se atoran en "${stage.name}", con ${stage.medianDays} días ahí`,
+            paragraph: `El {cifra} de tus leads recientes con asesor está detenido en "${stage.name}". Vale la pena revisar qué les falta para pasar al siguiente paso.`,
           }),
       ]
     },
     E6: () => {
-      if (closed.lost < L.E6.base) return "insufficient"
-      const share = pct(closed.lostNoReason, closed.lost)
+      const { lostOwned, lostOwnedNoReason = 0 } = closed
+      if (lostOwned === undefined || lostOwned < L.E6.base) return "insufficient"
+      const share = pct(lostOwnedNoReason, lostOwned)
       return [
         share >= L.E6.warn * 100 &&
           make({
-            condition: "E6",
+            condition: "E6.con_asesor",
             value: share,
             format: "percent",
-            base: closed.lost,
-            text: "{cifra} de sus perdidas no tienen motivo",
+            base: lostOwned,
+            text: "{cifra} de lo que sus asesores dieron por perdido no tiene motivo",
             paragraph:
-              "El {cifra} de tus oportunidades perdidas en 3 meses no dice por qué se perdió. Con el motivo vas a saber qué corregir.",
+              "El {cifra} de los leads que tus asesores dieron por perdidos en 3 meses no dice por qué. Con el motivo vas a saber qué corregir.",
             whole:
-              "Ninguna de tus oportunidades perdidas en 3 meses dice por qué se perdió. Con el motivo vas a saber qué corregir.",
+              "Ninguno de los leads que tus asesores dieron por perdidos en 3 meses dice por qué. Con el motivo vas a saber qué corregir.",
           }),
       ]
     },
     E7: () => {
       if (!funnelBase(L.E7.base)) return "insufficient"
-      const unused = pct(funnel.totalStages - funnel.usedStages, funnel.totalStages)
       return [
-        unused >= L.E7.unused * 100 &&
-          make({
-            condition: "E7.sin_uso",
-            value: unused,
-            format: "percent",
-            base: funnel.totalStages,
-            text: "{cifra} de las etapas de su embudo están vacías",
-            paragraph:
-              "El {cifra} de las etapas de tu embudo no se usa. Con menos etapas, tu equipo lo va a mantener al día más fácil.",
-          }),
         funnel.maxStages > L.E7.stages &&
           make({
             condition: "E7.etapas",
@@ -434,7 +451,8 @@ export function evaluate(r: MaintenanceStats, ctx: SignalContext): Evaluation {
     },
     R3: () => {
       const known = m.outbound.person + m.outbound.automatic
-      if (known < L.R3.base || unknownShare > L.R3.unknown) return "insufficient"
+      // Mientras no haya asesor, que conteste el bot es lo que se busca.
+      if (known < L.R3.base || unknownShare > L.R3.unknown || !teamBase(L.R3.owned)) return "insufficient"
       const share = pct(m.outbound.automatic, known)
       return [
         share >= L.R3.warn * 100 &&
@@ -445,7 +463,7 @@ export function evaluate(r: MaintenanceStats, ctx: SignalContext): Evaluation {
             base: known,
             text: "{cifra} de lo que envían es automático",
             paragraph:
-              "El {cifra} de los mensajes que reciben tus leads es automático. Un mensaje personal de tu equipo en el momento clave ayuda a cerrar.",
+              "Tus leads ya tienen asesor, pero el {cifra} de los mensajes que reciben es automático. Un mensaje personal de tu equipo en el momento clave ayuda a cerrar.",
           }),
       ]
     },
@@ -468,30 +486,33 @@ export function evaluate(r: MaintenanceStats, ctx: SignalContext): Evaluation {
       ]
     },
     T1: () => {
-      if (funnel.open < L.T1.base) return "insufficient"
-      const alone = pct(funnel.unassigned, funnel.open)
+      const { abandoned } = funnel
+      if (abandoned === undefined || !funnelBase(L.T1.base)) return "insufficient"
       const top = (funnel.topOwnerShare ?? 0) * 100
+      const more = r.partial.includes("oportunidades") ? "más de " : ""
       return [
-        alone >= L.T1.unassigned * 100 &&
+        abandoned >= L.T1.abandoned &&
+          abandoned >= funnel.open * L.T1.share &&
           make({
-            condition: "T1.sin_asesor",
-            value: alone,
-            format: "percent",
+            condition: "T1.abandonados",
+            severity: level(abandoned, L.T1.critical),
+            value: abandoned,
+            format: "count",
             base: funnel.open,
-            text: "{cifra} de sus leads abiertos recientes no tienen asesor",
-            paragraph:
-              "El {cifra} de tus leads abiertos recientes no tiene asesor asignado. Se pueden repartir en automático en cuanto llegan.",
-            whole:
-              "Ninguno de tus leads abiertos recientes tiene asesor asignado. Se pueden repartir en automático en cuanto llegan.",
+            text: `${more ? "Más de {cifra}" : "{cifra}"} leads abiertos llevan más de 2 semanas sin asesor y nadie los ha dado por perdidos`,
+            paragraph: `Tienes ${more}{cifra} leads abiertos con más de 2 semanas sin asesor y sin darse por perdidos. Conviene asignar los que valen la pena y pasar los demás a perdidos; se puede dejar automático.`,
           }),
-        r.userIds.length >= L.T1.users &&
+        // Que uno lleve todo puede ser a propósito; que además se le junten, no.
+        (r.advisorIds?.length ?? 0) >= L.T1.users &&
+          owned >= L.T1.base &&
           top >= L.T1.top * 100 &&
+          (funnel.ownedStale ?? 0) >= owned * L.E2.warn &&
           make({
             condition: "T1.concentrado",
             value: top,
             format: "percent",
-            base: funnel.open - funnel.unassigned,
-            text: "Un solo asesor tiene {cifra} de los leads recientes",
+            base: owned,
+            text: "Un solo asesor tiene {cifra} de los leads recientes y la mitad o más no avanza",
             paragraph:
               "Una sola persona de tu equipo tiene el {cifra} de los leads recientes. Un reparto automático evita que se le junten.",
             whole:
@@ -500,21 +521,21 @@ export function evaluate(r: MaintenanceStats, ctx: SignalContext): Evaluation {
       ]
     },
     T2: () => {
-      if (r.userIds.length < L.T2.users || unknownShare > L.R3.unknown) return "insufficient"
-      const idle = idleUsers(r)
-      const share = pct(idle.length, r.userIds.length)
+      const team = r.advisorIds?.length ?? 0
+      if (team < L.T2.users || contacts < L.leads || unknownShare > L.R3.unknown) return "insufficient"
+      const share = pct(idleUsers(r).length, team)
       return [
         share >= L.T2.warn * 100 &&
           make({
             condition: "T2",
             value: share,
             format: "percent",
-            base: r.userIds.length,
-            text: "{cifra} de sus usuarios no tienen leads recientes ni mensajes en 7 días",
+            base: team,
+            text: "{cifra} de sus asesores no tienen leads recientes ni mensajes en 7 días",
             paragraph:
-              "El {cifra} de los usuarios de tu cuenta no tiene leads recientes ni mandó mensajes esta semana. Una capacitación corta los pone a trabajar en la plataforma.",
+              "El {cifra} de los asesores de tu cuenta no tiene leads recientes ni mandó mensajes esta semana. Una capacitación corta los pone a trabajar en la plataforma.",
             whole:
-              "Ninguno de los usuarios de tu cuenta tiene leads recientes ni mandó mensajes esta semana. Una capacitación corta los pone a trabajar en la plataforma.",
+              "Ninguno de los asesores de tu cuenta tiene leads recientes ni mandó mensajes esta semana. Una capacitación corta los pone a trabajar en la plataforma.",
           }),
       ]
     },
@@ -541,7 +562,8 @@ export function evaluate(r: MaintenanceStats, ctx: SignalContext): Evaluation {
     },
     C1: () => {
       return [
-        citas.past === 0 &&
+        contacts >= L.leads &&
+          citas.past === 0 &&
           !citas.upcoming &&
           !citas.cancelled &&
           make({

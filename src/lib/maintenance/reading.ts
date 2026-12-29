@@ -25,6 +25,8 @@ export type MaintenanceStats = {
   aftercare: { sampled: number; silent: number }
   /** Usuarios de la subcuenta, sin el equipo Lezgo. */
   userIds: string[]
+  /** De esos, los que no son administradores; falta antes del 30 de diciembre de 2026. */
+  advisorIds?: string[]
   /** Con contactos asignados o ventas cerradas recientes; falta en las primeras fotos. */
   activeUserIds?: string[]
   /** Por id, sin el equipo Lezgo; falta en las primeras fotos. */

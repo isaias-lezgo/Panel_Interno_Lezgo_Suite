@@ -116,14 +116,14 @@ const failureOf: Record<string, FailureKind> = {
   "S1.configuracion": "setup",
 }
 
-/** Usuarios sin leads ni mensajes. */
+/** Asesores sin leads ni mensajes. Un administrador no tiene por qué tenerlos. */
 export const idleUsers = (r: MaintenanceStats) => {
   const active = new Set([
     ...r.funnel.ownerIds,
     ...Object.keys(r.messages.byUser),
     ...(r.activeUserIds ?? []),
   ])
-  return r.userIds.filter((id) => !active.has(id))
+  return (r.advisorIds ?? []).filter((id) => !active.has(id))
 }
 
 /** Los ejemplos de un hallazgo; vacío si no hay a quién señalar. */
@@ -146,10 +146,6 @@ export function examplesOf(condition: string, r: MaintenanceStats, minReplies: n
         .sort((a, b) => b[1].medianMin! - a[1].medianMin!)[0]
       return slowest ? users([slowest[0]]) : []
     }
-    case "E7.sin_uso":
-      return (r.funnel.unusedStages ?? [])
-        .slice(0, EXAMPLES)
-        .map((name) => ({ name: `"${name}"`, contactId: null }))
     case "S1.sin_entregar":
       return r.examples?.[`S1.${mainFailure(r.messages.failed)}`] ?? []
     default:

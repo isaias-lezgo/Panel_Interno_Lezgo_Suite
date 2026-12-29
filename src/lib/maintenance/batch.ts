@@ -8,6 +8,8 @@ import { formatValue, SIGNALS, type Finding, type SignalId } from "./signals"
 /** Qué se le recomienda a un cliente ahora, y con qué mensaje. */
 
 export const BATCH_SIZE = 3
+/** De orden y datos (nivel 1) va uno: más, y el mensaje suena a regaño. */
+const MAX_MINOR = 1
 /** La siguiente tanda no espera resultados, solo un respiro. */
 export const BATCH_DAYS = 7
 const DISMISSED_DAYS = 60
@@ -74,10 +76,13 @@ export function pickBatch(
 
   const batch: LocatedFinding[] = []
   const used = new Set<string>()
+  let minor = 0
   for (const f of findings.filter((x) => x.audience === "client").sort(byImportance)) {
-    const { solution } = SIGNALS[f.signal]
+    const { solution, tier } = SIGNALS[f.signal]
+    if (tier === 1 && minor === MAX_MINOR) continue
     if (batch.length === BATCH_SIZE || used.has(solution) || resting(f)) continue
     used.add(solution)
+    if (tier === 1) minor++
     batch.push(f)
   }
   return { batch, nextAt: null }

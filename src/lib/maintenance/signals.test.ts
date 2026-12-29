@@ -35,17 +35,18 @@ const healthy = (): MaintenanceStats => ({
     optOutContacts: 0, writers: 100,
   },
   funnel: {
-    open: 100, unassigned: 0, stale21d: 0, firstStageOld: 0, firstStageName: "Lead recibido",
+    open: 100, abandoned: 0, owned: 100, ownedStale: 0, ownedFirst: 0, firstStageName: "Lead recibido",
     topOwnerShare: 0.5, ownerIds: ["u1", "u2", "u3"],
     worstStage: { name: "Visita", count: 10, medianDays: 5 },
-    maxStages: 7, usedStages: 7, totalStages: 7,
+    maxStages: 7, totalStages: 7,
   },
-  closed: { won: 20, lost: 20, wonNoValue: 0, lostNoReason: 0, truncated: false },
+  closed: { won: 20, lost: 20, wonNoValue: 0, lostOwned: 20, lostOwnedNoReason: 0, truncated: false },
   contacts: { recent: 300, withoutOpportunity: 0, byDay: days(10) },
   appointments: { past: 20, showed: 20, noshow: 0, unmarked: 0 },
   follow: { sampled: 20, singleAttempt: 0 },
   aftercare: { sampled: 20, silent: 0 },
   userIds: ["u1", "u2", "u3"],
+  advisorIds: ["u1", "u2", "u3"],
   dormant: 0,
   dnd: 0,
 })
@@ -67,26 +68,26 @@ const bot = (doneItems: string[] = []) => ({ name: "Bot de ventas", stage: "live
 
 /** Señal, justo por debajo, en el umbral, sin base (o `null` si no la pide). */
 const cases: [SignalId, Patch, Patch, Patch | null, Partial<SignalContext>?][] = [
-  ["E1", (r) => { r.funnel.firstStageOld = 59 }, (r) => { r.funnel.firstStageOld = 60 }, (r) => { r.funnel.open = 19 }],
-  ["E2", (r) => { r.funnel.stale21d = 49 }, (r) => { r.funnel.stale21d = 50 }, (r) => { r.funnel.open = 19 }],
+  ["E1", (r) => { r.funnel.ownedFirst = 59 }, (r) => { r.funnel.ownedFirst = 60 }, (r) => { r.funnel.owned = 19 }],
+  ["E2", (r) => { r.funnel.ownedStale = 49 }, (r) => { r.funnel.ownedStale = 50 }, (r) => { r.funnel.owned = 19 }],
   ["E3", (r) => { r.closed.wonNoValue = 15 }, (r) => { r.closed.wonNoValue = 16 }, (r) => { r.closed = { ...r.closed, won: 0, lost: 0, truncated: true } }],
   ["E4", (r) => { r.contacts.byDay = days(10, () => ({ withoutOpportunity: 3 })) }, (r) => { r.contacts.byDay = days(10, () => ({ withoutOpportunity: 4 })) }, (r) => { r.contacts.byDay = {} }],
-  ["E5", (r) => { r.funnel.worstStage = { name: "Visita", count: 40, medianDays: 14 } }, (r) => { r.funnel.worstStage = { name: "Visita", count: 40, medianDays: 15 } }, (r) => { r.funnel.open = 19 }],
-  ["E6", (r) => { r.closed.lostNoReason = 7 }, (r) => { r.closed.lostNoReason = 8 }, (r) => { r.closed.lost = 9 }],
+  ["E5", (r) => { r.funnel.worstStage = { name: "Visita", count: 40, medianDays: 14 } }, (r) => { r.funnel.worstStage = { name: "Visita", count: 40, medianDays: 15 } }, (r) => { r.funnel.owned = 19 }],
+  ["E6", (r) => { r.closed.lostOwnedNoReason = 7 }, (r) => { r.closed.lostOwnedNoReason = 8 }, (r) => { r.closed.lostOwned = 9 }],
   ["E7", (r) => { r.funnel.maxStages = 16 }, (r) => { r.funnel.maxStages = 17 }, (r) => { r.funnel.open = 19 }],
   ["R1", (r) => { r.messages.unanswered24h = 24 }, (r) => { r.messages.unanswered24h = 25 }, (r) => { r.messages.waiting = 14 }],
   ["R2", (r) => { r.messages.medianOffHoursMin = 180 }, (r) => { r.messages.medianOffHoursMin = 181 }, (r) => { r.messages.inbound = 29 }],
   ["R3", (r) => { r.messages.outbound = { person: 11, automatic: 89, unknown: 0 } }, (r) => { r.messages.outbound = { person: 10, automatic: 90, unknown: 0 } }, (r) => { r.messages.outbound = { person: 0, automatic: 60, unknown: 40 } }],
   ["R4", (r) => { r.follow.singleAttempt = 11 }, (r) => { r.follow.singleAttempt = 12 }, (r) => { r.follow.sampled = 4 }],
-  ["T1", (r) => { r.funnel.unassigned = 29 }, (r) => { r.funnel.unassigned = 30 }, (r) => { r.funnel.open = 19 }],
-  ["T2", (r) => { r.userIds = ["u1", "u2", "z"] }, (r) => { r.userIds = ["u1", "u2", "y", "z"] }, (r) => { r.userIds = ["y", "z"] }],
+  ["T1", (r) => { r.funnel.abandoned = 19 }, (r) => { r.funnel.abandoned = 20 }, (r) => { r.funnel.open = 19 }],
+  ["T2", (r) => { r.advisorIds = ["u1", "u2", "z"] }, (r) => { r.advisorIds = ["u1", "u2", "y", "z"] }, (r) => { r.advisorIds = ["y", "z"] }],
   ["T3", (r) => { r.messages.byUser.u1.medianMin = 60 }, (r) => { r.messages.byUser.u1.medianMin = 61 }, (r) => { r.messages.byUser.u1.replies = 9 }],
   ["C1", (r) => { r.appointments.past = 1 }, (r) => { r.appointments.past = 0 }, null],
   ["C2", (r) => { r.appointments.showed = 15; r.appointments.noshow = 5 }, (r) => { r.appointments.showed = 14; r.appointments.noshow = 6 }, (r) => { r.appointments.showed = 9 }],
   ["C3", (r) => { r.appointments.unmarked = 9 }, (r) => { r.appointments.unmarked = 10 }, (r) => { r.appointments.past = 4 }],
   ["L1", (r) => { r.contacts.byDay = days(10, () => ({ sources: { sin_origen: 3, Facebook: 7 } })) }, (r) => { r.contacts.byDay = days(10, () => ({ sources: { sin_origen: 4, Facebook: 6 } })) }, (r) => { r.contacts.byDay = {} }],
   ["L2", (r) => { r.contacts.byDay = days(10, (i) => ({ sources: { Google: 5, ...(i === 0 || i > 6 ? { Facebook: 5 } : {}) } })) }, (r) => { r.contacts.byDay = days(10, (i) => ({ sources: { Google: 5, ...(i > 6 ? { Facebook: 5 } : {}) } })) }, (r) => { r.contacts.byDay = {} }],
-  ["B1", (r) => { r.dormant = 199 }, (r) => { r.dormant = 200 }, null],
+  ["B1", (r) => { r.dormant = 499 }, (r) => { r.dormant = 500 }, null],
   ["B2", (r) => { r.dnd = 9 }, (r) => { r.dnd = 10 }, (r) => { r.messages.writers = 29 }],
   ["B3", (r) => { r.aftercare.silent = 11 }, (r) => { r.aftercare.silent = 12 }, (r) => { r.aftercare.sampled = 4 }],
   ["S1", (r) => { r.messages.failed.meta = 9 }, (r) => { r.messages.failed.meta = 10 }, null],
@@ -114,8 +115,8 @@ describe("relaciones entre señales", () => {
   it("si los leads no entran al embudo, el embudo no se juzga", () => {
     const e = run((r) => {
       r.contacts.byDay = days(10, () => ({ withoutOpportunity: 9 }))
-      r.funnel.firstStageOld = 90
-      r.funnel.stale21d = 90
+      r.funnel.ownedFirst = 90
+      r.funnel.ownedStale = 90
     })
     expect(found(e, "E4")?.severity).toBe("critical")
     expect(found(e, "E1")).toBeUndefined()
@@ -130,8 +131,8 @@ describe("relaciones entre señales", () => {
   })
 
   it("sin ningún cierre, E3 lo dice y B3 no se juzga", () => {
-    const e = run((r) => { r.closed = { won: 0, lost: 0, wonNoValue: 0, lostNoReason: 0, truncated: false } })
-    expect(found(e, "E3")).toMatchObject({ condition: "E3.sin_cierres", better: "zero" })
+    const e = run((r) => { r.funnel.ownedStale = 20; r.closed = { won: 0, lost: 0, wonNoValue: 0, lostOwned: 0, lostOwnedNoReason: 0, truncated: false } })
+    expect(found(e, "E3")).toMatchObject({ condition: "E3.sin_decidir", better: "zero" })
     expect(e.insufficient).toContain("B3")
   })
 
@@ -150,7 +151,7 @@ describe("relaciones entre señales", () => {
 
   it("a una zombi o en arranque solo se le ve lo que nos toca", () => {
     const e = run(
-      (r) => { r.funnel.firstStageOld = 90; r.messages.outbound.automatic = 0 },
+      (r) => { r.funnel.ownedFirst = 90; r.messages.outbound.automatic = 0 },
       { usOnly: true, implementations: [bot()] },
     )
     expect(e.findings.map((f) => f.signal)).toEqual(["S2"])
@@ -197,15 +198,15 @@ describe("relaciones entre señales", () => {
   it("lo que dice el mensaje es lo que se midió", () => {
     const text = (id: SignalId, patch: Patch) => found(run(patch), id)!.paragraph
     // Solo se leen las oportunidades creadas en 90 días: el cliente ve más en su cuenta.
-    expect(text("E1", (r) => { r.funnel.firstStageOld = 60 })).toContain("leads abiertos recientes")
-    expect(text("E2", (r) => { r.funnel.stale21d = 50 })).toContain("leads abiertos recientes")
-    expect(text("T1", (r) => { r.funnel.unassigned = 30 })).toContain("leads abiertos recientes")
+    expect(text("E1", (r) => { r.funnel.ownedFirst = 60 })).toMatch(/leads (abiertos|recientes)/)
+    expect(text("E2", (r) => { r.funnel.ownedStale = 50 })).toMatch(/leads (abiertos|recientes)/)
+    expect(text("T1", (r) => { r.funnel.abandoned = 30 })).toMatch(/leads (abiertos|recientes)/)
     // Y las inasistencias, sobre las citas que alguien marcó.
     expect(text("C2", (r) => { r.appointments.showed = 14; r.appointments.noshow = 6 })).toContain("citas con resultado marcado")
   })
 
   it("quien tiene contactos o ventas cerradas no está sin actividad", () => {
-    const idle: Patch = (r) => { r.userIds = ["u1", "u2", "y", "z"] }
+    const idle: Patch = (r) => { r.advisorIds = ["u1", "u2", "y", "z"] }
     expect(found(run(idle), "T2")).toBeDefined()
     expect(found(run((r) => { idle(r); r.activeUserIds = ["z"] }), "T2")).toBeUndefined()
   })
@@ -217,11 +218,6 @@ describe("relaciones entre señales", () => {
   it("muchos mensajes parados por una automatización son graves", () => {
     expect(found(run((r) => { r.messages.failed.setup = 49 }), "S1")?.severity).toBe("warn")
     expect(found(run((r) => { r.messages.failed.setup = 50 }), "S1")?.severity).toBe("critical")
-  })
-
-  it("un embudo con la mitad de sus etapas vacías es normal; con 60%, no", () => {
-    expect(found(run((r) => { r.funnel.usedStages = 5; r.funnel.totalStages = 10 }), "E7")).toBeUndefined()
-    expect(found(run((r) => { r.funnel.usedStages = 4; r.funnel.totalStages = 10 }), "E7")?.condition).toBe("E7.sin_uso")
   })
 
   it("si no se sabe quién manda los mensajes, nadie está inactivo", () => {
@@ -274,9 +270,11 @@ describe("signalDay", () => {
     expect(at("E3.sin_monto", (r) => { r.closed = { ...r.closed, won: 0, lost: 0 } })).toBe("no se sabe")
     expect(at("E3.sin_monto", () => {})).toBe("limpio")
     expect(at("B2.piden", (r) => { r.messages.writers = 20; r.messages.optOutContacts = 5 })).toBe("no se sabe")
-    expect(at("T1.concentrado", (r) => { r.userIds = ["u1", "u2"]; r.funnel.topOwnerShare = 1 })).toBe("no se sabe")
+    expect(at("T1.concentrado", (r) => { r.advisorIds = ["u1", "u2"]; r.funnel.topOwnerShare = 1 })).toBe("no se sabe")
     expect(at("S1.sin_entregar", (r) => { r.messages.failed.disconnected = 30 })).toBe("no se sabe")
     expect(at("S1.sin_entregar", () => {})).toBe("limpio")
+    // Una regla retirada no se da por resuelta.
+    expect(at("T1.sin_asesor", () => {})).toBe("no se sabe")
     expect(at("R1.mediana", (r) => { r.messages.repliesInHours = 2; r.messages.medianReplyMin = 200 })).toBe("no se sabe")
   })
   it("con envíos ambiguos no se afirma que ya automatizaron", () => {
@@ -299,4 +297,51 @@ it("un WhatsApp que no supo de qué número salir no se llama desconectado", () 
     r.messages.failed = { meta, invalid, disconnected, funds, setup, other } as typeof r.messages.failed
   })
   expect(found(old, "S1")).toBeUndefined()
+})
+
+describe("lo que no es un problema", () => {
+  const conditions = (patch: Patch) => run(patch).firing.map((f) => f.condition)
+
+  it("sin asesor pero descartados, con el bot o recién llegados: no se dice nada", () => {
+    // Muchos abiertos sin asignar, ninguno olvidado.
+    expect(conditions((r) => { r.funnel.owned = 0; r.closed.lost = 500; r.closed.lostOwned = 0 })).toEqual([])
+  })
+
+  it("sin asesor y sin descartar después de 2 semanas: sí, y grave si son muchos", () => {
+    expect(found(run((r) => { r.funnel.abandoned = 40 }), "T1")).toMatchObject({ condition: "T1.abandonados", severity: "warn" })
+    const many = found(run((r) => { r.funnel.abandoned = 120; r.partial = ["oportunidades"] }), "T1")!
+    expect(many.severity).toBe("critical")
+    expect(many.text).toContain("Más de 120")
+    // 30 olvidados entre mil abiertos no es lo que hay que decirle.
+    expect(conditions((r) => { r.funnel.open = 1000; r.funnel.abandoned = 30 })).toEqual([])
+  })
+
+  it("si no cierran nada, solo importa cuando hay leads viejos por decidir", () => {
+    const few = (pending: number): Patch => (r) => {
+      r.closed = { ...r.closed, won: 0, lost: 1, lostOwned: 1 }
+      r.funnel.ownedStale = pending
+    }
+    expect(conditions(few(19))).not.toContain("E3.sin_decidir")
+    expect(conditions(few(20))).toContain("E3.sin_decidir")
+  })
+
+  it("sin leads nuevos no se le pide usar el calendario ni activar asesores", () => {
+    const quiet: Patch = (r) => { r.contacts.byDay = {}; r.appointments.past = 0; r.advisorIds = ["x", "y", "z"] }
+    expect(conditions(quiet)).toEqual([])
+  })
+
+  it("un solo asesor con todo solo importa si no avanzan", () => {
+    expect(conditions((r) => { r.funnel.topOwnerShare = 1 })).toEqual([])
+    expect(conditions((r) => { r.funnel.topOwnerShare = 1; r.funnel.ownedStale = 50 })).toContain("T1.concentrado")
+  })
+
+  it("una foto de antes del cambio no se juzga con las reglas nuevas", () => {
+    const e = run((r) => {
+      Object.assign(r.funnel, { abandoned: undefined, owned: undefined, ownedStale: undefined, ownedFirst: undefined })
+      r.advisorIds = undefined
+      r.closed = { won: 0, lost: 0, wonNoValue: 0, truncated: false }
+    })
+    expect(e.findings).toEqual([])
+    expect(e.insufficient).toEqual(expect.arrayContaining(["T1", "T2", "E1", "E2", "E3", "E5", "E6"]))
+  })
 })

@@ -23,6 +23,7 @@ import { mexicoDay, TIME_ZONE } from "@/lib/time"
 import {
   closedWithin,
   collectContacts,
+  discardedContacts,
   isSilentAfter,
   isSingleAttempt,
   summarizeAppointments,
@@ -32,7 +33,7 @@ import {
   type ContactStats,
 } from "./crm"
 import { cleanName, createCollector, nameExamples, nameOfContact } from "./examples"
-import { summarizeMessages } from "./messages"
+import { summarizeMessages, talkingContacts } from "./messages"
 import type { MaintenanceReading, PartialRead } from "./reading"
 
 const DAY = 86_400_000
@@ -90,12 +91,13 @@ async function readOpportunities(
   status: GhlOpportunity["status"],
   since: string,
   max: number,
+  order?: "added_asc",
 ) {
   const list: GhlOpportunity[] = []
   let after: { startAfter?: number; startAfterId?: string } = {}
   while (list.length < max) {
     const { opportunities, meta } = await read(() =>
-      client.searchOpportunities({ status, date: usDate(since), limit: 100, ...after }),
+      client.searchOpportunities({ status, date: usDate(since), limit: 100, order, ...after }),
     )
     list.push(...opportunities)
     if (opportunities.length < 100 || !meta.startAfterId) return { list, complete: true }
@@ -261,7 +263,13 @@ export async function readMaintenance(
         complete: r.complete,
       })),
       read(() => client.listPipelines(locationId)),
-      readOpportunities(client, read, "open", shiftDay(today, -90), OPEN_MAX),
+      readOpportunities(client, read, "open", shiftDay(today, -90), OPEN_MAX).then(async (r) => ({
+        ...r,
+        // Vienen los más nuevos primero: si no cupieron todos, faltan justo los olvidados.
+        older: r.complete
+          ? []
+          : (await readOpportunities(client, read, "open", shiftDay(today, -90), 300, "added_asc")).list,
+      })),
       readOpportunities(client, read, "won", shiftDay(today, -365), CLOSED_MAX),
       readOpportunities(client, read, "lost", shiftDay(today, -365), CLOSED_MAX),
       readContacts(client, read, contactsSince, today, CONTACTS_MAX),
@@ -312,10 +320,13 @@ export async function readMaintenance(
       ).map((i) => i.day),
     )
     const { collect, candidates } = createCollector()
+    const discarded = discardedContacts(lost.list, [...open.list, ...open.older])
     const [attempts, silences, older] = await Promise.all([
       Promise.all(
         followUps.list
-          .filter((c) => c.dateAdded && !imported.has(mexicoDay(c.dateAdded)))
+          .filter(
+            (c) => c.dateAdded && !imported.has(mexicoDay(c.dateAdded)) && !discarded.has(c.id),
+          )
           .slice(0, FOLLOW_SAMPLE)
           .map(async (c) => {
             const single = isSingleAttempt(await threadOf(client, read, c.id))
@@ -347,8 +358,10 @@ export async function readMaintenance(
 
     collectContacts([...contacts.list, ...(older?.list ?? [])], imported, collect)
     for (const c of dormant.contacts) collect("B1", c.id, 0)
-    const messageStats = summarizeMessages(messages.messages, timezone, now, collect)
-    const funnel = summarizeFunnel(open.list, pipelines.pipelines, now, collect)
+    const messageStats = summarizeMessages(messages.messages, timezone, now, collect, discarded)
+    const funnel = summarizeFunnel(
+      open.list, pipelines.pipelines, now, collect, open.older, talkingContacts(messages.messages),
+    )
     const closed = summarizeClosed(
       won.list, lost.list, !won.complete || !lost.complete, now, collect,
     )
@@ -378,6 +391,7 @@ export async function readMaintenance(
       follow: { sampled: judged.length, singleAttempt: judged.filter(Boolean).length },
       aftercare: { sampled: silences.length, silent: silences.filter(Boolean).length },
       userIds: team.map((u) => u.id),
+      advisorIds: team.filter((u) => u.roles?.role === "user").map((u) => u.id),
       userNames: Object.fromEntries(
         team.flatMap((u) => {
           const name = cleanName(`${u.firstName ?? ""} ${u.lastName ?? ""}`) ?? cleanName(u.name)

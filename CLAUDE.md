@@ -611,6 +611,15 @@ leyendo pláticas. El diseño, con umbrales y porqués, está en
   borrado: GHL sigue entregando sus mensajes (`dropDeleted`).
 - Mientras un punto espera resultado, esa subcuenta no recibe otro con la misma
   solución (`solution` en `SIGNALS`): sería pedir lo mismo con otras palabras.
+- **Qué no es un problema** (criterio de Isaías, 29 de diciembre de 2026): un lead
+  sin asesor que atiende el bot o que ya está en perdido. Es problema el que sigue
+  abierto más de 14 días sin asesor, sin plática y sin decidirse (`abandoned`). Al
+  equipo se le juzga solo por lo que tiene asignado (`owned`), un administrador no
+  cuenta como asesor inactivo, y las etapas de espera ("Leads descartados",
+  "Nutrición"; `PARKED` en `crm.ts`) no cuentan como atoradas. De nivel 1 va
+  máximo uno por mensaje. Si cambias qué mide una condición, dale otro nombre y
+  retira la vieja en `canJudge`: si no, el párrafo de Claude o el "Resuelto" serían
+  de otra cosa.
 - **En arranque y zombis** solo muestran lo que nos toca a nosotros.
 - **Revisión de Claude** (`review-store.ts`): una tarea en la nube a las 6:00 am
   usa `maintenance_queue`, `maintenance_account` y `save_maintenance_review` del
